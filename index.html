@@ -133,6 +133,7 @@ details.survey>summary{scroll-margin-top:12px}
     <button id="disposalNew" class="button" type="button">새 조서</button>
     <label>비품 선택 <select id="disposalSource"></select></label>
     <button id="disposalFill" class="button" type="button">비품 정보 가져오기</button>
+    <span id="disposalSearchHint" class="survey-help">품명 칸에서 검색하고 자산코드가 표시된 항목을 선택하세요.</span>
   </div>
   <form id="disposalForm" class="disposal-sheet">
     <h2>불 용 품 폐 기 (해 체) 조 서</h2>
@@ -141,7 +142,7 @@ details.survey>summary{scroll-margin-top:12px}
       <colgroup><col style="width:13%"><col style="width:19%"><col style="width:8%"><col style="width:20%"><col style="width:9%"><col style="width:18%"><col style="width:13%"></colgroup>
       <tbody>
         <tr><th rowspan="2" scope="rowgroup">사용<br>부서<br>및<br>장소</th><th colspan="2">품 명</th><th colspan="2">사용 장소</th><th colspan="2">폐기수량</th></tr>
-        <tr><td colspan="2"><input name="name" aria-label="품명" maxlength="60" required></td><td colspan="2"><input name="place" aria-label="사용 장소" maxlength="80"></td><td colspan="2"><input name="discardCount" aria-label="폐기수량" type="number" min="1" step="1" required></td></tr>
+        <tr><td colspan="2"><input name="name" aria-label="품명" list="disposalNames" autocomplete="off" placeholder="품명 또는 자산코드" maxlength="110" required><datalist id="disposalNames"></datalist></td><td colspan="2"><input name="place" aria-label="사용 장소" maxlength="80"></td><td colspan="2"><input name="discardCount" aria-label="폐기수량" type="number" min="1" step="1" required></td></tr>
         <tr><th rowspan="2" scope="rowgroup">기본<br>정보</th><th>자산코드</th><th>단위</th><th>규격</th><th>수 량</th><th>취득단가</th><th>처리비용</th></tr>
         <tr><td><input name="code" aria-label="자산코드" maxlength="40" required></td><td><input name="unit" aria-label="단위" maxlength="12"></td><td><input name="spec" aria-label="규격" maxlength="40"></td><td><input name="count" aria-label="수량" type="number" min="0" step="1"></td><td><input name="cost" aria-label="취득단가" inputmode="decimal" maxlength="25"></td><td><input name="expense" aria-label="처리비용" inputmode="decimal" maxlength="25"></td></tr>
         <tr><th scope="row">폐기사유</th><td colspan="6"><textarea name="reason" aria-label="폐기사유" maxlength="180" rows="2"></textarea></td></tr>
@@ -344,9 +345,10 @@ function saveCards(db, changes) {
         const cursor = request.result;
         if (!cursor) {
           store.add({...card, key});
-        } else if (card.photo && (!cursor.value.photo || cursor.value.photo === previousPhoto)) {
-          // Keep a photo saved by another tab unless it is the same defective photo.
-          cursor.update({...cursor.value, photo: card.photo});
+        } else {
+          const existing = cursor.value;
+          const photo = card.photo && (!existing.photo || existing.photo === previousPhoto) ? card.photo : existing.photo;
+          cursor.update({...existing, ...mergeCardInfo(existing, card), photo});
         }
       };
     }
@@ -425,6 +427,19 @@ async function initialize() {
   }
 }
 
+const cardMetaFields = ['name','unit','spec','count','cost'];
+
+function mergeCardInfo(previous, incoming) {
+  const location = previous.location || incoming.location || '';
+  const meta = Object.fromEntries(cardMetaFields.map(key => [key, previous.meta?.[key] || incoming.meta?.[key] || '']));
+  return {location, meta};
+}
+
+function cardInfoChanged(previous, merged) {
+  return (previous.location || '') !== merged.location ||
+    cardMetaFields.some(key => (previous.meta?.[key] || '') !== merged.meta[key]);
+}
+
 function extractCardFields(textItems, viewport) {
   const entries = textItems.filter(item => item.str).map(item => {
     const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
@@ -438,7 +453,16 @@ function extractCardFields(textItems, viewport) {
   const number = ['자산코드', '비품번호'].includes(numberLabel) ? field(.279, .505, .169, .205) : '';
   const locationLabel = field(.758, .849, .42, .454).replace(/\s/g, '');
   const location = ['위치', '사용위치'].includes(locationLabel) ? field(.849, .963, .42, .454) : '';
-  return {number, location};
+  const named = (labels, labelLeft, valueLeft, right, top, bottom) =>
+    labels.includes(field(labelLeft, valueLeft, top, bottom).replace(/\s/g, '')) ? field(valueLeft,right,top,bottom) : '';
+  const meta = {
+    name: named(['자산명','품명'],.51,.618,.963,.169,.205),
+    unit: named(['단위'],.53,.625,.755,.42,.454),
+    spec: named(['규격명','규격'],.515,.625,.745,.46,.495),
+    count: named(['수량'],.64,.724,.963,.254,.285),
+    cost: named(['단가(원)','취득단가'],.413,.505,.632,.254,.285)
+  };
+  return {number, location, meta};
 }
 
 async function extractPhoto(page, viewport) {
@@ -512,33 +536,34 @@ async function readPdf(file, existingCards, onPage) {
       try {
         const viewport = page.getViewport({scale: 1});
         const {items} = await page.getTextContent();
-        const {number: assetNumber, location} = extractCardFields(items, viewport);
-        const key = numberKey(assetNumber);
+        const incoming = extractCardFields(items, viewport);
+        const key = numberKey(incoming.number);
         if (!key) {
           unreadablePages.push(number);
           continue;
         }
         const previous = additions.get(key) ?? repairs.get(key) ?? existingCards.get(key);
-        if (await cardHasPhoto(previous)) {
-          duplicates++;
-          continue;
-        }
+        const alreadyHasPhoto = await cardHasPhoto(previous);
         let photo = '';
-        try {
-          photo = await extractPhoto(page, viewport);
-        } catch (error) {
-          console.warn('Could not read photo on page ' + number, error);
-          photoErrors.push(number);
+        if (!alreadyHasPhoto) {
+          try {
+            photo = await extractPhoto(page, viewport);
+          } catch (error) {
+            console.warn('Could not read photo on page ' + number, error);
+            photoErrors.push(number);
+          }
         }
         if (!previous) {
-          additions.set(key, {number: assetNumber, location, photo});
-        } else if (photo) {
-          const filled = {...previous, photo};
-          if (additions.has(key)) additions.set(key, filled);
-          else repairs.set(key, filled);
-          repaired++;
+          additions.set(key, {...incoming, photo});
         } else {
-          duplicates++;
+          const merged = mergeCardInfo(previous, incoming);
+          if (photo || cardInfoChanged(previous, merged)) {
+            const filled = {...previous, ...merged, photo: photo || previous.photo};
+            if (additions.has(key)) additions.set(key, filled);
+            else repairs.set(key, filled);
+          }
+          if (photo) repaired++;
+          else duplicates++;
         }
       } finally {
         page.cleanup();
@@ -588,7 +613,7 @@ async function addPdfs(files) {
     if (pendingCards.size) {
       reportStorage(`비품 ${pendingCards.size}건을 브라우저에 저장하지 못했습니다. 창을 닫기 전에 목록 백업을 눌러 주세요.`);
     } else if (saved) {
-      reportStorage(`${totalRepaired ? '변경된 비품' : '새 비품'} ${saved}건을 이 브라우저에 저장했습니다.`);
+      reportStorage(`비품 ${saved}건을 이 브라우저에 저장했습니다.`);
     }
     const summary = [`새 비품 ${totalAdded}건 추가`];
     if (totalRepaired) summary.push(`누락 사진 ${totalRepaired}건 보완`);
@@ -617,8 +642,8 @@ function applyCardChanges(additions, repairs, existingCards) {
     const previous = existingCards.get(key);
     const pending = pendingCards.get(key);
     const previousPhoto = pending ? pending.previousPhoto : (previous.photo || '');
-    previous.photo = card.photo;
-    photoChecks.set(previous, true);
+    if (previous.photo !== card.photo) photoChecks.delete(previous);
+    Object.assign(previous, card);
     pendingCards.set(key, {card: previous, previousPhoto});
   }
 }
@@ -718,7 +743,7 @@ function downloadFile(blob, filename) {
 }
 
 function downloadBackup() {
-  const snapshot = cards.map(({number, location, photo}) => ({number, location: location || '', photo: photo || ''}));
+  const snapshot = cards.map(({number, location, photo, meta}) => ({number, location: location || '', photo: photo || '', meta}));
   const data = JSON.stringify({format: 'asset-photo-backup', version: 1, cards: snapshot, labels: labelSnapshot(), surveys: [...surveyRounds.values()], registry: [...registry.values()], disposals: [...disposalRecords.values()], remainder});
   downloadFile(new Blob([data], {type: 'application/json'}), '재물조사_비품목록_백업.json');
   setStatus('목록 백업 다운로드를 시작했습니다.');
@@ -732,6 +757,7 @@ async function importBackup(file) {
     const snapshot = JSON.parse(await file.text());
     const validCard = card => card && typeof card.number === 'string' && !!numberKey(card.number)
       && typeof card.location === 'string' && typeof card.photo === 'string'
+      && (card.meta === undefined || (card.meta && cardMetaFields.every(key => typeof card.meta[key] === 'string')))
       && (!card.photo || /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(card.photo));
     if (snapshot.format !== 'asset-photo-backup' || snapshot.version !== 1 ||
         !Array.isArray(snapshot.cards) || !snapshot.cards.every(validCard) ||
@@ -745,17 +771,22 @@ async function importBackup(file) {
     const existing = new Map(cards.map(card => [numberKey(card.number), card]));
     const additions = new Map();
     const repairs = new Map();
-    for (const {number, location, photo} of snapshot.cards) {
-      const key = numberKey(number);
+    let repairedPhotos = 0;
+    for (const incoming of snapshot.cards) {
+      const key = numberKey(incoming.number);
       const previous = additions.get(key) ?? repairs.get(key) ?? existing.get(key);
       if (!previous) {
-        additions.set(key, {number, location, photo});
-      } else if (photo && !(await cardHasPhoto(previous))) {
-        const filled = {...previous, photo};
-        if (!(await cardHasPhoto(filled))) continue;
-        if (additions.has(key)) additions.set(key, filled);
-        else repairs.set(key, filled);
+        additions.set(key, {number:incoming.number, photo:incoming.photo, ...mergeCardInfo({},incoming)});
+        continue;
       }
+      const merged = mergeCardInfo(previous,incoming);
+      const photo = incoming.photo && !(await cardHasPhoto(previous)) && await cardHasPhoto(incoming) ? incoming.photo : '';
+      if (photo || cardInfoChanged(previous, merged)) {
+        const filled = {...previous,...merged,photo:photo || previous.photo};
+        if (additions.has(key)) additions.set(key,filled);
+        else repairs.set(key,filled);
+      }
+      if (photo) repairedPhotos++;
     }
     applyCardChanges(additions, repairs, existing);
     const saved = await flushPendingCards();
@@ -800,7 +831,7 @@ async function importBackup(file) {
       }
     }
     render();
-    setStatus(`백업에서 비품 ${additions.size}건 추가 · 누락 사진 ${repairs.size}건 보완` +
+    setStatus(`백업에서 비품 ${additions.size}건 추가 · 누락 사진 ${repairedPhotos}건 보완` +
       (restoredLabels ? ` · 라벨 ${restoredLabels}건 복원` : '') +
       (labelsSaved ? '' : ' · 라벨을 브라우저에 저장하지 못했습니다.') +
       (surveyCount ? ` · 조사 회차 ${surveyCount}건 복원` : '') +
@@ -1208,7 +1239,7 @@ function setRegistry(rows) {
 }
 
 function excelAssets(xlsx, book) {
-  const fields = {'자산코드':'number','자산명':'name','자산상태':'state','자산위치':'location','현재수량':'count','자산분류':'category'};
+  const fields = {'자산코드':'number','자산명':'name','자산상태':'state','자산위치':'location','현재수량':'count','자산분류':'category','단위':'unit','규격':'spec','취득단가':'cost'};
   const text = cell => String(cell ?? '').trim();
   for (const name of book.SheetNames) {
     const sheet = book.Sheets[name];
@@ -1440,19 +1471,40 @@ function validDisposal(row) {
     && typeof row.photo === 'string' && (!row.photo || /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(row.photo));
 }
 
-function renderDisposal() {
-  if (!disposalPanel.open) return;
+function searchableDisposalItems() {
+  const loaded = new Map(cards.map(card => [numberKey(card.number),card]));
+  const keys = new Set([...registry.keys(),...loaded.keys(),...labels.keys()]);
+  return [...keys].filter(key => registryAllows(key)).map(key => {
+    const asset = registry.get(key), card = loaded.get(key), label = labels.get(key);
+    const number = asset?.number || card?.number || label?.number || key;
+    const name = asset?.name || card?.meta?.name || '';
+    return {key, number, name, choice: name ? name + ' · ' + number : number,
+      place: asset?.location || label?.location || card?.location || '',
+      unit: asset?.unit || card?.meta?.unit || '', spec: asset?.spec || card?.meta?.spec || '',
+      count: (asset?.count || card?.meta?.count || '').replace(/,/g,''),
+      cost: asset?.cost || card?.meta?.cost || '', photo: card?.photo || ''};
+  });
+}
+
+function renderDisposalSearch(items, query = '') {
+  const clean = numberKey(query);
   const selected = disposalSource.value;
   disposalSource.replaceChildren();
-  addOption(disposalSource, '비품 선택', '');
-  const sources = new Map([...registry].filter(([, asset]) => asset.state === '운영')
-    .map(([key,asset]) => [key, asset.number + ' ' + asset.name]));
-  for (const card of cards) {
-    const key = numberKey(card.number);
-    if (registryAllows(card.number) && !sources.has(key)) sources.set(key, card.number);
+  addOption(disposalSource,'비품 선택','');
+  for (const item of items) {
+    if (clean && ![item.number,item.name,item.choice].some(value => numberKey(value).includes(clean))) continue;
+    addOption(disposalSource,[item.choice,item.place].filter(Boolean).join(' / '),item.key);
   }
-  for (const [key,name] of sources) addOption(disposalSource,name,key);
-  disposalSource.value = sources.has(selected) ? selected : '';
+  disposalSource.value = selected;
+}
+
+function renderDisposal() {
+  if (!disposalPanel.open) return;
+  const items = searchableDisposalItems();
+  renderDisposalSearch(items);
+  const names = document.getElementById('disposalNames');
+  names.replaceChildren();
+  for (const item of items) addOption(names,item.place,item.choice);
   disposalSelect.replaceChildren();
   addOption(disposalSelect, '새 조서', '');
   for (const row of [...disposalRecords.values()].sort((a,b) => b.date.localeCompare(a.date))) {
@@ -1545,23 +1597,44 @@ async function exportDisposal(records, filename) {
 disposalPanel.addEventListener('toggle', renderDisposal);
 disposalSelect.addEventListener('change', () => changeDisposal(disposalRecords.get(disposalSelect.value)));
 document.getElementById('disposalNew').addEventListener('click', () => changeDisposal());
+function fillDisposalItem(item) {
+  if (!item || disposalBusy) return;
+  const existingCode = disposalField('code').value.trim();
+  const changedCode = existingCode && numberKey(existingCode) !== item.key;
+  disposalField('code').value = item.number;
+  for (const field of ['name','place','unit','spec','count','cost']) {
+    if (item[field] || changedCode) disposalField(field).value = item[field];
+  }
+  if (item.photo || changedCode) setDisposalPhoto(item.photo);
+  disposalDirty = true;
+  renderDisposalSearch(searchableDisposalItems());
+  disposalSource.value = item.key;
+  disposalStatus.textContent = '선택한 비품의 등록 정보를 채웠습니다. 폐기수량과 사유를 확인해 입력하세요.';
+}
+
 document.getElementById('disposalFill').addEventListener('click', () => {
+  const item = searchableDisposalItems().find(item => item.key === disposalSource.value);
+  if (item) fillDisposalItem(item);
+  else disposalStatus.textContent = '가져올 비품을 선택해 주세요.';
+});
+
+function onDisposalNameChanged() {
   if (disposalBusy) return;
-  const key = disposalSource.value;
-  if (!key) {
-    disposalStatus.textContent = '가져올 비품을 선택해 주세요.';
+  const query = disposalField('name').value.trim();
+  const key = numberKey(query);
+  const items = searchableDisposalItems();
+  const exact = items.filter(item => key && (item.key === key ||
+    numberKey(item.choice) === key || numberKey(item.name) === key));
+  if (exact.length === 1) {
+    fillDisposalItem(exact[0]);
     return;
   }
-  const asset = registry.get(key), label = labels.get(key);
-  const card = cards.find(item => numberKey(item.number) === key);
-  disposalField('code').value = asset?.number || card?.number || label?.number || key;
-  disposalField('place').value = asset?.location || label?.location || card?.location || '';
-  if (asset?.name) disposalField('name').value = asset.name;
-  if (asset?.count) disposalField('count').value = asset.count.replace(/,/g,'');
-  if (card?.photo) setDisposalPhoto(card.photo);
-  disposalDirty = true;
-  disposalStatus.textContent = '선택한 비품의 정보를 가져왔습니다.';
-});
+  renderDisposalSearch(items,query);
+  disposalStatus.textContent = exact.length > 1
+    ? '같은 품명의 비품이 여러 개 있습니다. 위 비품 선택에서 자산코드와 위치를 확인해 주세요.'
+    : '';
+}
+disposalField('name').addEventListener('input', onDisposalNameChanged);
 disposalForm.addEventListener('input', () => {disposalDirty = true;});
 disposalPhotoFile.addEventListener('change', () => void uploadDisposalPhoto(disposalPhotoFile.files[0]));
 document.getElementById('disposalClearPhoto').addEventListener('click', () => {
