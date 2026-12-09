@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: https://cdn.jsdelivr.net; worker-src blob:; img-src data: blob:; style-src 'unsafe-inline';">
+<title>재물조사 비품 목록</title>
+<style>
+:root{color-scheme:light;--ink:#182a25;--muted:#53655e;--paper:#f6f7f3;--line:#dce3db;--green:#205b46;--white:#fff;font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans CJK KR",system-ui,sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink)}
+main{max-width:1180px;margin:auto;padding:48px 32px 64px}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:25px}
+h1{font-size:clamp(1.65rem,4vw,2.4rem);line-height:1.2;letter-spacing:-.065em;margin:0;font-weight:800}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+button,input{font:inherit}
+button{cursor:pointer}
+.button{min-height:42px;padding:0 16px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--ink);font-weight:700;font-size:.9rem}
+.primary{background:var(--green);border-color:var(--green);color:white}
+.button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid #668f75;outline-offset:3px}
+.tools{min-height:64px;border-block:1px solid var(--line);display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;justify-content:space-between;padding:10px 0;margin-bottom:20px}
+.search{max-width:100%;width:260px;height:39px;border-radius:8px;border:1px solid var(--line);padding:0 12px;color:var(--ink);background:white}
+#count{color:var(--muted);font-size:.88rem}
+#status,#storageStatus,.empty{padding:14px 16px;background:#eef3ed;border:1px solid var(--line);border-radius:8px;margin:0 0 17px;color:var(--ink);font-size:.92rem}
+[hidden]{display:none!important}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:14px}
+.card{display:block;width:100%;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;text-align:center;background:white;color:var(--ink);break-inside:avoid}
+button.card:hover{box-shadow:0 4px 14px #193a2320;border-color:#97aa9c}
+.photo{display:flex;align-items:center;justify-content:center;aspect-ratio:1.18;background:#ebefea;color:var(--muted);font-size:.85rem;overflow:hidden}
+.photo img{display:block;width:100%;height:100%;object-fit:contain}
+.number{display:block;padding:13px 9px;font-weight:800;font-size:1rem;overflow-wrap:anywhere}
+.location{display:block;margin-top:4px;color:var(--muted);font-size:.82em;font-weight:500;line-height:1.35}
+.missing-label{color:#a52424;margin-inline-start:.35em;white-space:nowrap}
+dialog{max-width:min(90vw,590px);max-height:92vh;border:0;border-radius:14px;padding:18px;background:white;color:var(--ink)}
+dialog::backdrop{background:#092418b3}
+.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:12px}
+dialog img{display:block;max-width:100%;max-height:70vh;margin:auto}
+@media(max-width:580px){main{padding:28px 16px}#grid{gap:10px}.search{width:67%}}
+@page{size:A4;margin:10mm}
+@media print{body,main{background:white;margin:0;padding:0;max-width:none}header,.tools,#status,#storageStatus,.empty,dialog{display:none!important}#grid{display:block}.card{display:inline-block;vertical-align:top;width:calc(50% - 3mm);margin:0 1.5mm 3mm}.photo{height:76mm;background:white}.number{padding:2mm;font-size:10pt}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>재물조사 비품 목록</h1><div class="actions">
+<button id="open" class="button primary" type="button" disabled>PDF 추가</button>
+<button id="labelOpen" class="button" type="button" disabled>비품라벨 불러오기</button>
+<input id="labelFile" type="file" accept=".pdf,application/pdf" hidden>
+<input id="file" type="file" accept=".pdf,application/pdf" multiple hidden>
+<button id="download" class="button" type="button" disabled>PDF 저장</button>
+<button id="print" class="button" type="button" disabled>인쇄</button>
+<button id="backup" class="button" type="button" disabled>목록 백업</button>
+<button id="restore" class="button" type="button" disabled>백업 불러오기</button>
+<input id="backupFile" type="file" accept=".json,application/json" hidden>
+</div></header>
+<div class="tools"><input id="search" class="search" type="search" placeholder="비품번호 검색" aria-label="비품번호 검색" autocomplete="off"><span><span id="labelCount"></span>　<span id="count" aria-live="polite"></span></span></div>
+<p id="status" role="status" hidden></p>
+<p id="storageStatus" role="status" hidden></p>
+<section id="grid" aria-label="비품 사진, 번호와 사용위치"></section>
+<p id="empty" class="empty" hidden>검색 결과가 없습니다.</p>
+</main>
+<dialog id="preview" aria-labelledby="previewNumber">
+<div class="dialog-head"><strong id="previewNumber"></strong><form method="dialog"><button class="button">닫기</button></form></div>
+<img id="previewPhoto" alt="">
+</dialog>
+<script type="module">
+const pdfBase = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/build/';
+let pdf;
+async function openPdf(file) {
+  if (!pdf) {
+    pdf = await import(pdfBase + 'pdf.min.mjs');
+    pdf.GlobalWorkerOptions.workerSrc = pdfBase + 'pdf.worker.min.mjs';
+  }
+  return pdf.getDocument({data: new Uint8Array(await file.arrayBuffer()), useSystemFonts: false, disableFontFace: true, isEvalSupported: false, useWasm: false});
+}
+const grid = document.getElementById('grid');
+const count = document.getElementById('count');
+const status = document.getElementById('status');
+const search = document.getElementById('search');
+const picker = document.getElementById('file');
+const open = document.getElementById('open');
+const print = document.getElementById('print');
+const download = document.getElementById('download');
+const backup = document.getElementById('backup');
+const restore = document.getElementById('restore');
+const backupFile = document.getElementById('backupFile');
+const storageStatus = document.getElementById('storageStatus');
+const empty = document.getElementById('empty');
+const preview = document.getElementById('preview');
+const previewPhoto = document.getElementById('previewPhoto');
+const cards = [];
+const labels = new Map();
+const labelOpen = document.getElementById('labelOpen');
+const labelFile = document.getElementById('labelFile');
+const labelCount = document.getElementById('labelCount');
+const rankOf = number => labels.get(numberKey(number))?.rank ?? labels.size;
+let database;
+let persistenceRequested = false;
+const pendingCards = new Map();
+
+function visibleCards() {
+  const query = search.value.trim().toLocaleLowerCase('ko');
+  return cards
+    .filter(card => card.number.toLocaleLowerCase('ko').includes(query))
+    .sort((first, second) => rankOf(first.number) - rankOf(second.number));
+}
+
+function cardLocation(card, labelEntry) {
+  return '사용위치 ' + (labelEntry?.location || card.location || '미기재');
+}
+
+function render() {
+  const shown = visibleCards();
+  labelCount.textContent = labels.size ? `라벨 ${labels.size}건` : '라벨 미등록';
+  empty.textContent = cards.length ? '검색 결과가 없습니다.' : '자산관리카드 PDF 또는 목록 백업을 불러오세요.';
+  const fragment = document.createDocumentFragment();
+  for (const card of shown) {
+    const {number, photo} = card;
+    const labelEntry = labels.get(numberKey(number));
+    const locationText = cardLocation(card, labelEntry);
+    const tile = document.createElement(photo ? 'button' : 'article');
+    tile.className = 'card';
+    const frame = document.createElement('span');
+    frame.className = 'photo';
+    if (photo) {
+      tile.type = 'button';
+      tile.setAttribute('aria-label', [number + ' 사진 확대', locationText, labels.size && !labelEntry ? '비품라벨에 없음' : ''].filter(Boolean).join(', '));
+      const img = document.createElement('img');
+      img.src = photo;
+      img.alt = '';
+      frame.append(img);
+      tile.addEventListener('click', () => {
+        document.getElementById('previewNumber').textContent = number;
+        previewPhoto.src = photo;
+        preview.showModal();
+      });
+    } else {
+      frame.textContent = '사진 없음';
+    }
+    const label = document.createElement('span');
+    label.className = 'number';
+    label.textContent = number;
+    if (labels.size && !labelEntry) {
+      const mark = document.createElement('span');
+      mark.className = 'missing-label';
+      mark.textContent = '×';
+      mark.title = '비품라벨에 없음';
+      mark.setAttribute('aria-label', mark.title);
+      label.append(mark);
+    }
+    const place = document.createElement('span');
+    place.className = 'location';
+    place.textContent = locationText;
+    label.append(place);
+    tile.append(frame, label);
+    fragment.append(tile);
+  }
+  grid.replaceChildren(fragment);
+  count.textContent = search.value.trim() ? shown.length + '건 / 전체 ' + cards.length + '건' : '전체 ' + cards.length + '건';
+  empty.hidden = shown.length > 0;
+  print.disabled = !shown.length;
+  download.disabled = open.disabled || !shown.length;
+}
+
+function setStatus(message) {
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function openStorage() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('재물조사-비품사진', 1);
+    let blocked = false;
+    request.onupgradeneeded = () => {
+      const store = request.result.createObjectStore('cards', {autoIncrement: true});
+      store.createIndex('number', 'key', {unique: true});
+      request.result.createObjectStore('settings');
+    };
+    request.onsuccess = () => {
+      if (blocked) request.result.close();
+      else resolve(request.result);
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('Browser storage is blocked'));
+    };
+  });
+}
+
+function restoreCards(db) {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('cards').objectStore('cards').getAll();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function saveCards(db, changes) {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('cards', 'readwrite', {durability: 'strict'});
+    const store = transaction.objectStore('cards');
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error);
+    const numbers = store.index('number');
+    for (const [key, {card, previousPhoto}] of changes) {
+      const request = numbers.openCursor(key);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) {
+          store.add({...card, key});
+        } else if (card.photo && (!cursor.value.photo || cursor.value.photo === previousPhoto)) {
+          // Keep a photo saved by another tab unless it is the same defective photo.
+          cursor.update({...cursor.value, photo: card.photo});
+        }
+      };
+    }
+  });
+}
+
+function requestPersistentStorage() {
+  if (persistenceRequested || !navigator.storage?.persist) return;
+  persistenceRequested = true;
+  // Storage permissions are browser-controlled. IndexedDB remains available if denied.
+  void navigator.storage.persist().catch(error => console.warn('Persistent storage was unavailable', error));
+}
+
+async function flushPendingCards() {
+  const count = pendingCards.size;
+  if (!count) return 0;
+  try {
+    database ??= await openStorage();
+    await saveCards(database, pendingCards);
+    pendingCards.clear();
+    return count;
+  } catch (error) {
+    console.error(error);
+    return 0;
+  }
+}
+
+function reportStorage(message) {
+  storageStatus.textContent = message;
+  storageStatus.hidden = !message;
+}
+
+async function initialize() {
+  try {
+    database = await openStorage();
+    const stored = await restoreCards(database);
+    const savedLabels = await new Promise((resolve, reject) => {
+      const request = database.transaction('settings').objectStore('settings').get('labels');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    if (savedLabels?.length) setLabels(savedLabels);
+    const existing = new Set(cards.map(card => numberKey(card.number)));
+    let restored = 0;
+    for (const card of stored) {
+      const key = numberKey(card.number);
+      if (!existing.has(key)) {
+        existing.add(key);
+        cards.push(card);
+        restored++;
+      }
+    }
+    reportStorage(restored ? `이 브라우저에 저장된 비품 ${restored}건을 불러왔습니다.` : '이 브라우저에 자동 저장합니다.');
+  } catch (error) {
+    console.error(error);
+    reportStorage('이 브라우저의 저장 목록을 열 수 없습니다. 목록 백업으로 데이터를 보관할 수 있습니다.');
+  } finally {
+    render();
+    setBusy(false);
+  }
+}
+
+function extractCardFields(textItems, viewport) {
+  const entries = textItems.filter(item => item.str).map(item => {
+    const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+    return {x: x / viewport.width, y: y / viewport.height, text: item.str};
+  });
+  const field = (left, right, top, bottom) => entries
+    .filter(item => item.x >= left && item.x < right && item.y > top && item.y < bottom)
+    .sort((a, b) => a.x - b.x)
+    .map(item => item.text).join('').trim();
+  const numberLabel = field(.17, .279, .169, .205).replace(/\s/g, '');
+  const number = ['자산코드', '비품번호'].includes(numberLabel) ? field(.279, .505, .169, .205) : '';
+  const locationLabel = field(.758, .849, .42, .454).replace(/\s/g, '');
+  const location = ['위치', '사용위치'].includes(locationLabel) ? field(.849, .963, .42, .454) : '';
+  return {number, location};
+}
+
+async function extractPhoto(page, viewport) {
+  const resolution = 3;
+  const x = viewport.width * 21 / 842;
+  const y = viewport.height * 97 / 595;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width * 121 / 842 * resolution);
+  canvas.height = Math.round(viewport.height * 144 / 595 * resolution);
+  const context = canvas.getContext('2d');
+  await page.render({canvasContext: context, viewport, transform: [resolution, 0, 0, resolution, -x * resolution, -y * resolution], annotationMode: pdf.AnnotationMode.DISABLE}).promise;
+  return hasVisiblePhoto(canvas) ? canvas.toDataURL('image/jpeg', .88) : '';
+}
+
+function hasVisiblePhoto(image) {
+  const size = 24;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  // Ignore the form border around the photo area.
+  ctx.drawImage(image, width * .04, height * .04, width * .92, height * .92, 0, 0, size, size);
+  const {data} = ctx.getImageData(0, 0, size, size);
+  let variedPixels = 0;
+  for (let i = 4; i < data.length; i += 4) {
+    if (Math.abs(data[i] - data[0]) > 12 ||
+        Math.abs(data[i + 1] - data[1]) > 12 ||
+        Math.abs(data[i + 2] - data[2]) > 12) {
+      if (++variedPixels >= 8) return true;
+    }
+  }
+  return false;
+}
+
+const photoChecks = new WeakMap();
+async function cardHasPhoto(card) {
+  if (!card?.photo) return false;
+  if (photoChecks.has(card)) return photoChecks.get(card);
+  const image = new Image();
+  image.src = card.photo;
+  let valid = false;
+  try {
+    await image.decode();
+    valid = hasVisiblePhoto(image);
+  } catch (error) {
+    console.warn('Could not inspect saved photo', error);
+  }
+  photoChecks.set(card, valid);
+  return valid;
+}
+
+function numberKey(number) {
+  return number.normalize('NFC').replace(/\s/g, '').toUpperCase();
+}
+
+async function readPdf(file, existingCards, onPage) {
+  let task;
+  try {
+    task = await openPdf(file);
+    const documentPdf = await task.promise;
+    const additions = new Map();
+    const repairs = new Map();
+    const unreadablePages = [];
+    const photoErrors = [];
+    let repaired = 0;
+    let duplicates = 0;
+    for (let number = 1; number <= documentPdf.numPages; number++) {
+      onPage(number, documentPdf.numPages);
+      const page = await documentPdf.getPage(number);
+      try {
+        const viewport = page.getViewport({scale: 1});
+        const {items} = await page.getTextContent();
+        const {number: assetNumber, location} = extractCardFields(items, viewport);
+        const key = numberKey(assetNumber);
+        if (!key) {
+          unreadablePages.push(number);
+          continue;
+        }
+        const previous = additions.get(key) ?? repairs.get(key) ?? existingCards.get(key);
+        if (await cardHasPhoto(previous)) {
+          duplicates++;
+          continue;
+        }
+        let photo = '';
+        try {
+          photo = await extractPhoto(page, viewport);
+        } catch (error) {
+          console.warn('Could not read photo on page ' + number, error);
+          photoErrors.push(number);
+        }
+        if (!previous) {
+          additions.set(key, {number: assetNumber, location, photo});
+        } else if (photo) {
+          const filled = {...previous, photo};
+          if (additions.has(key)) additions.set(key, filled);
+          else repairs.set(key, filled);
+          repaired++;
+        } else {
+          duplicates++;
+        }
+      } finally {
+        page.cleanup();
+      }
+    }
+    return {additions, repairs, unreadablePages, photoErrors, repaired, duplicates};
+  } finally {
+    if (task) await task.destroy().catch(() => {});
+  }
+}
+
+async function addPdfs(files) {
+  if (open.disabled || !files.length) return;
+  setBusy(true);
+  const existingCards = new Map(cards.map(card => [numberKey(card.number), card]));
+  const issues = [];
+  let totalAdded = 0;
+  let totalDuplicates = 0;
+  let totalRepaired = 0;
+  let saved = 0;
+  try {
+    for (const [index, file] of files.entries()) {
+      const progress = `파일 ${index + 1} / ${files.length} · ${file.name}`;
+      setStatus(progress + ' 여는 중');
+      try {
+        const {additions, repairs, unreadablePages, photoErrors, repaired, duplicates} = await readPdf(file, existingCards,
+          (page, total) => setStatus(`${progress} · ${page} / ${total}쪽`));
+        applyCardChanges(additions, repairs, existingCards);
+        totalAdded += additions.size;
+        totalDuplicates += duplicates;
+        totalRepaired += repaired;
+        saved += await flushPendingCards();
+        if (unreadablePages.length) {
+          issues.push(`${file.name}에서 비품번호를 읽을 수 없는 쪽 ${unreadablePages.join(', ')}`);
+        }
+        if (photoErrors.length) {
+          issues.push(`${file.name}에서 사진을 읽을 수 없는 쪽 ${photoErrors.join(', ')}`);
+        }
+      } catch (error) {
+        console.error(error);
+        const reason = error.name === 'PasswordException' ? '암호가 설정되어 있습니다' : '파일을 읽을 수 없습니다';
+        issues.push(`${file.name}은(는) ${reason}`);
+      }
+    }
+    if (totalAdded) search.value = '';
+    render();
+    if (pendingCards.size) {
+      reportStorage(`비품 ${pendingCards.size}건을 브라우저에 저장하지 못했습니다. 창을 닫기 전에 목록 백업을 눌러 주세요.`);
+    } else if (saved) {
+      reportStorage(`${totalRepaired ? '변경된 비품' : '새 비품'} ${saved}건을 이 브라우저에 저장했습니다.`);
+    }
+    const summary = [`새 비품 ${totalAdded}건 추가`];
+    if (totalRepaired) summary.push(`누락 사진 ${totalRepaired}건 보완`);
+    summary.push(`중복 ${totalDuplicates}건 제외`);
+    setStatus([summary.join(' · '), ...issues].join(' / '));
+  } finally {
+    picker.value = '';
+    setBusy(false);
+  }
+}
+
+function setBusy(busy) {
+  open.disabled = restore.disabled = backup.disabled = labelOpen.disabled = busy;
+  download.disabled = busy || !visibleCards().length;
+}
+
+function applyCardChanges(additions, repairs, existingCards) {
+  for (const [key, card] of additions) {
+    existingCards.set(key, card);
+    cards.push(card);
+    pendingCards.set(key, {card});
+  }
+  for (const [key, card] of repairs) {
+    const previous = existingCards.get(key);
+    const pending = pendingCards.get(key);
+    const previousPhoto = pending ? pending.previousPhoto : (previous.photo || '');
+    previous.photo = card.photo;
+    photoChecks.set(previous, true);
+    pendingCards.set(key, {card: previous, previousPhoto});
+  }
+}
+
+function validLabels(rows) {
+  return Array.isArray(rows) && rows.every(row => Array.isArray(row) && row.length === 2
+    && typeof row[0] === 'string' && !!numberKey(row[0]) && typeof row[1] === 'string');
+}
+
+function setLabels(rows) {
+  labels.clear();
+  for (const [number, location] of rows) {
+    const key = numberKey(number);
+    if (!labels.has(key)) labels.set(key, {number, rank: labels.size, location});
+  }
+}
+
+function labelSnapshot() {
+  return Array.from(labels.values(), ({number, location}) => [number, location]);
+}
+
+async function rememberLabels(rows) {
+  setLabels(rows);
+  try {
+    database ??= await openStorage();
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction('settings', 'readwrite', {durability: 'strict'});
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error);
+      transaction.objectStore('settings').put(labelSnapshot(), 'labels');
+    });
+    return true;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+function extractLabelRows(textItems, viewport) {
+  const entries = textItems.filter(item => item.str).map(item => {
+    const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+    return {x: x * 595 / viewport.width, y: y * 842 / viewport.height, text: item.str};
+  });
+  const headings = entries.filter(entry => entry.text.replace(/\s/g, '') === '비품번호')
+    .sort((a, b) => Math.round(a.y) - Math.round(b.y) || a.x - b.x);
+  const value = (x, y) => entries
+    .filter(entry => entry.x > x + 42 && entry.x < x + 175 && Math.abs(entry.y - y) < 2)
+    .sort((a, b) => a.x - b.x).map(entry => entry.text).join('').trim();
+  return headings.map(({x, y}) => [value(x, y), value(x, y + 45.354)]).filter(([number]) => number);
+}
+
+async function importLabels(file) {
+  if (!file || open.disabled) return;
+  setBusy(true);
+  setStatus('비품라벨을 읽는 중입니다.');
+  let task;
+  try {
+    task = await openPdf(file);
+    const labelPdf = await task.promise;
+    const rows = [];
+    for (let index = 1; index <= labelPdf.numPages; index++) {
+      const page = await labelPdf.getPage(index);
+      try {
+        const {items} = await page.getTextContent();
+        rows.push(...extractLabelRows(items, page.getViewport({scale: 1})));
+      } finally {
+        page.cleanup();
+      }
+    }
+    if (!rows.length) {
+      setStatus('라벨에서 비품번호를 찾지 못했습니다. 비품라벨 PDF를 선택해 주세요.');
+      return;
+    }
+    const saved = await rememberLabels(rows);
+    render();
+    setStatus(`비품라벨 ${labels.size}건을 적용했습니다.` +
+      (saved ? '' : ' 브라우저에 저장하지 못했습니다. 목록 백업을 이용해 주세요.'));
+  } catch (error) {
+    console.error(error);
+    setStatus('비품라벨을 불러오지 못했습니다. PDF 파일과 인터넷 연결을 확인해 주세요.');
+  } finally {
+    if (task) await task.destroy().catch(() => {});
+    labelFile.value = '';
+    setBusy(false);
+  }
+}
+
+function downloadFile(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function downloadBackup() {
+  const snapshot = cards.map(({number, location, photo}) => ({number, location: location || '', photo: photo || ''}));
+  const data = JSON.stringify({format: 'asset-photo-backup', version: 1, cards: snapshot, labels: labelSnapshot()});
+  downloadFile(new Blob([data], {type: 'application/json'}), '재물조사_비품목록_백업.json');
+  setStatus('목록 백업 다운로드를 시작했습니다.');
+}
+
+async function importBackup(file) {
+  if (!file || open.disabled) return;
+  setBusy(true);
+  setStatus('백업 목록을 읽는 중입니다.');
+  try {
+    const snapshot = JSON.parse(await file.text());
+    const validCard = card => card && typeof card.number === 'string' && !!numberKey(card.number)
+      && typeof card.location === 'string' && typeof card.photo === 'string'
+      && (!card.photo || /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(card.photo));
+    if (snapshot.format !== 'asset-photo-backup' || snapshot.version !== 1 ||
+        !Array.isArray(snapshot.cards) || !snapshot.cards.every(validCard) ||
+        (snapshot.labels !== undefined && !validLabels(snapshot.labels))) {
+      throw new Error('Invalid backup');
+    }
+    const existing = new Map(cards.map(card => [numberKey(card.number), card]));
+    const additions = new Map();
+    const repairs = new Map();
+    for (const {number, location, photo} of snapshot.cards) {
+      const key = numberKey(number);
+      const previous = additions.get(key) ?? repairs.get(key) ?? existing.get(key);
+      if (!previous) {
+        additions.set(key, {number, location, photo});
+      } else if (photo && !(await cardHasPhoto(previous))) {
+        const filled = {...previous, photo};
+        if (!(await cardHasPhoto(filled))) continue;
+        if (additions.has(key)) additions.set(key, filled);
+        else repairs.set(key, filled);
+      }
+    }
+    applyCardChanges(additions, repairs, existing);
+    const saved = await flushPendingCards();
+    if (pendingCards.size) {
+      reportStorage(`비품 ${pendingCards.size}건을 브라우저에 저장하지 못했습니다. 백업 파일을 보관해 주세요.`);
+    } else if (saved) {
+      reportStorage(`비품 ${saved}건을 이 브라우저에 저장했습니다.`);
+    }
+    search.value = '';
+    render();
+    const restoredLabels = !labels.size && snapshot.labels?.length;
+    const labelsSaved = !restoredLabels || await rememberLabels(snapshot.labels);
+    render();
+    setStatus(`백업에서 비품 ${additions.size}건 추가 · 누락 사진 ${repairs.size}건 보완` +
+      (restoredLabels ? ` · 라벨 ${restoredLabels}건 복원` : '') +
+      (labelsSaved ? '' : ' · 라벨을 브라우저에 저장하지 못했습니다.'));
+  } catch (error) {
+    console.error(error);
+    setStatus('백업을 불러올 수 없습니다. 이 프로그램에서 만든 백업 파일을 선택해 주세요.');
+  } finally {
+    backupFile.value = '';
+    setBusy(false);
+  }
+}
+
+const pdfLayout = {columns: 2, rows: 3, width: 540, photoHeight: 460, rowHeight: 540, margin: 56, gap: 16};
+
+async function drawPdfPage(batch, canvas) {
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = 'center';
+  const fonts = getComputedStyle(document.body).fontFamily;
+  const photos = await Promise.all(batch.map(card => {
+    if (!card.photo) return null;
+    const image = new Image();
+    image.src = card.photo;
+    return image.decode().then(() => image);
+  }));
+  const {columns, width, photoHeight, rowHeight, margin, gap} = pdfLayout;
+  for (const [index, card] of batch.entries()) {
+    const x = margin + (index % columns) * (width + 2 * gap);
+    const y = margin + Math.floor(index / columns) * (rowHeight + gap);
+    const center = x + width / 2;
+    const label = labels.get(numberKey(card.number));
+    const markMissing = labels.size && !label;
+    const image = photos[index];
+    ctx.strokeStyle = '#cdd7d0';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, width, rowHeight);
+    ctx.fillStyle = '#eef2ee';
+    ctx.fillRect(x + 1, y + 1, width - 2, photoHeight - 2);
+    if (image) {
+      const scale = Math.min((width - 24) / image.naturalWidth, (photoHeight - 24) / image.naturalHeight);
+      const w = image.naturalWidth * scale;
+      const h = image.naturalHeight * scale;
+      ctx.drawImage(image, center - w / 2, y + (photoHeight - h) / 2, w, h);
+    } else {
+      ctx.fillStyle = '#53655e';
+      ctx.font = '22px ' + fonts;
+      ctx.fillText('사진 없음', center, y + photoHeight / 2 + 8);
+    }
+    ctx.fillStyle = '#182a25';
+    ctx.font = 'bold 25px ' + fonts;
+    ctx.fillText(card.number, markMissing ? center - 12 : center, y + photoHeight + 33, markMissing ? width - 64 : width - 24);
+    if (markMissing) {
+      const markX = center - 12 + Math.min(ctx.measureText(card.number).width, width - 64) / 2 + 15;
+      ctx.fillStyle = '#a52424';
+      ctx.fillText('×', markX, y + photoHeight + 33);
+    }
+    ctx.font = '21px ' + fonts;
+    ctx.fillStyle = '#53655e';
+    ctx.fillText(cardLocation(card, label), center, y + photoHeight + 64, width - 24);
+  }
+}
+
+// Each A4 page uses a JPEG so Korean text renders with the browser's fonts.
+function createImagePdf(images, width, height) {
+  const encoder = new TextEncoder();
+  const parts = [];
+  const offsets = [0];
+  let size = 0;
+  function append(value) {
+    const bytes = typeof value === 'string' ? encoder.encode(value) : value;
+    parts.push(bytes);
+    size += bytes.length;
+  }
+  function object(id, content, stream) {
+    offsets[id] = size;
+    append(id + ' 0 obj\n' + content);
+    if (stream) {
+      append('\nstream\n');
+      append(stream);
+      append('\nendstream');
+    }
+    append('\nendobj\n');
+  }
+  append('%PDF-1.4\n');
+  append(Uint8Array.of(37, 226, 227, 207, 211, 10));
+  object(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  const pageIds = images.map((_, index) => 3 + index * 3);
+  object(2, '<< /Type /Pages /Count ' + images.length + ' /Kids [' + pageIds.map(id => id + ' 0 R').join(' ') + '] >>');
+  for (const [index, image] of images.entries()) {
+    const id = pageIds[index];
+    const commands = encoder.encode('q\n595.28 0 0 841.89 0 0 cm\n/Photo Do\nQ\n');
+    object(id, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Photo ' + (id + 2) + ' 0 R >> >> /Contents ' + (id + 1) + ' 0 R >>');
+    object(id + 1, '<< /Length ' + commands.length + ' >>', commands);
+    object(id + 2, '<< /Type /XObject /Subtype /Image /Width ' + width + ' /Height ' + height + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + image.length + ' >>', image);
+  }
+  const crossReference = size;
+  append('xref\n0 ' + offsets.length + '\n0000000000 65535 f \n');
+  for (const offset of offsets.slice(1)) append(String(offset).padStart(10, '0') + ' 00000 n \n');
+  append('trailer\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\nstartxref\n' + crossReference + '\n%%EOF\n');
+  return new Blob(parts, {type: 'application/pdf'});
+}
+
+async function downloadPdf() {
+  const shown = visibleCards();
+  if (open.disabled || !shown.length) return;
+  setBusy(true);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1240;
+    canvas.height = 1754;
+    const pageSize = pdfLayout.columns * pdfLayout.rows;
+    const total = Math.ceil(shown.length / pageSize);
+    const images = [];
+    for (let i = 0; i < total; i++) {
+      setStatus('PDF 만드는 중 · ' + (i + 1) + ' / ' + total + '쪽');
+      await drawPdfPage(shown.slice(i * pageSize, (i + 1) * pageSize), canvas);
+      const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .90));
+      if (!image) throw new Error('Could not encode PDF page');
+      images.push(new Uint8Array(await image.arrayBuffer()));
+    }
+    downloadFile(createImagePdf(images, canvas.width, canvas.height), '재물조사_비품목록.pdf');
+    setStatus('PDF 다운로드를 시작했습니다.');
+  } catch (error) {
+    console.error(error);
+    setStatus('PDF를 만들 수 없습니다. 인쇄 버튼을 눌러 PDF로 저장할 수 있습니다.');
+  } finally {
+    setBusy(false);
+  }
+}
+
+open.addEventListener('click', () => {
+  requestPersistentStorage();
+  picker.click();
+});
+backup.addEventListener('click', downloadBackup);
+labelOpen.addEventListener('click', () => {
+  requestPersistentStorage();
+  labelFile.click();
+});
+labelFile.addEventListener('change', () => void importLabels(labelFile.files[0]));
+restore.addEventListener('click', () => {
+  requestPersistentStorage();
+  backupFile.click();
+});
+backupFile.addEventListener('change', () => void importBackup(backupFile.files[0]));
+picker.addEventListener('change', () => {
+  void addPdfs(Array.from(picker.files));
+});
+search.addEventListener('input', render);
+print.addEventListener('click', () => window.print());
+download.addEventListener('click', () => void downloadPdf());
+preview.addEventListener('close', () => previewPhoto.removeAttribute('src'));
+void initialize();
+</script>
+</body>
+</html>
