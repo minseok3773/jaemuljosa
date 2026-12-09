@@ -69,6 +69,8 @@ dialog img{display:block;max-width:100%;max-height:70vh;margin:auto}
 .panel-fold{display:flex;justify-content:flex-end;margin-top:12px}
 .panel-fold .button{min-height:34px;color:var(--green)}
 details.survey>summary{scroll-margin-top:12px}
+#remainderPrintGrid{display:none}
+@media print{body.print-remainder #grid{display:none}body.print-remainder #remainderPrintGrid{display:block}}
 </style>
 </head>
 <body>
@@ -172,12 +174,15 @@ details.survey>summary{scroll-margin-top:12px}
 <input id="remainderInput" type="file" accept=".pdf,application/pdf" multiple hidden>
 <button id="remainderApply" class="button primary" type="button" disabled>남은 사진만 보기</button>
 <button id="remainderAll" class="button" type="button" disabled>전체 목록 보기</button>
+<button id="remainderPrint" class="button" type="button" disabled>남은 사진 인쇄</button>
+<button id="remainderPdf" class="button" type="button" disabled>남은 사진 PDF 저장</button>
 </div>
 <label class="remainder-label">인식한 비품번호 <textarea id="remainderText" rows="5" placeholder="한 줄에 하나씩 입력하거나 스캔 결과를 수정할 수 있습니다."></textarea></label>
 <p id="remainderStatus" role="status"></p><p id="remainderSummary" class="survey-help"></p>
 <div class="panel-fold"><button class="button" type="button" data-fold-panel aria-label="남은 비품 사진 보기 위로 접기">↑ 위로 접기</button></div>
 </details>
 <section id="grid" aria-label="비품 사진, 번호와 사용위치"></section>
+<section id="remainderPrintGrid" aria-label="남은 비품 인쇄 목록"></section>
 <p id="empty" class="empty" hidden>검색 결과가 없습니다.</p>
 </main>
 <dialog id="preview" aria-labelledby="previewNumber">
@@ -231,8 +236,8 @@ const pendingCards = new Map();
 
 function visibleCards() {
   const query = search.value.trim().toLocaleLowerCase('ko');
-  return cards
-    .filter(card => registryAllows(card.number) && remainderAllows(card) && card.number.toLocaleLowerCase('ko').includes(query))
+  const inventory = remainder.only ? remainingPhotoCards() : cards.filter(card => registryAllows(card.number));
+  return inventory.filter(card => card.number.toLocaleLowerCase('ko').includes(query))
     .sort((first, second) => rankOf(first.number) - rankOf(second.number));
 }
 
@@ -240,11 +245,7 @@ function cardLocation(card, labelEntry) {
   return '사용위치 ' + (labelEntry?.location || card.location || '미기재');
 }
 
-function render() {
-  const shown = visibleCards();
-  const listTotal = cards.filter(card => registryAllows(card.number) && remainderAllows(card)).length;
-  labelCount.textContent = labels.size ? `라벨 ${labels.size}건` : '라벨 미등록';
-  empty.textContent = listTotal ? '검색 결과가 없습니다.' : remainder.only ? '남은 비품 중 표시할 사진이 없습니다.' : registry.size ? '대장에 있는 운영 비품의 자산관리카드 PDF를 불러오세요.' : '자산관리카드 PDF 또는 목록 백업을 불러오세요.';
+function buildPhotoCards(shown) {
   const fragment = document.createDocumentFragment();
   for (const card of shown) {
     const {number, photo} = card;
@@ -287,7 +288,15 @@ function render() {
     tile.append(frame, label);
     fragment.append(tile);
   }
-  grid.replaceChildren(fragment);
+  return fragment;
+}
+
+function render() {
+  const shown = visibleCards();
+  const listTotal = remainder.only ? remainingPhotoCards().length : cards.filter(card => registryAllows(card.number)).length;
+  labelCount.textContent = labels.size ? `라벨 ${labels.size}건` : '라벨 미등록';
+  empty.textContent = listTotal ? '검색 결과가 없습니다.' : remainder.only ? '남은 비품 중 표시할 사진이 없습니다.' : registry.size ? '대장에 있는 운영 비품의 자산관리카드 PDF를 불러오세요.' : '자산관리카드 PDF 또는 목록 백업을 불러오세요.';
+  grid.replaceChildren(buildPhotoCards(shown));
   count.textContent = search.value.trim() ? shown.length + '건 / 전체 ' + listTotal + '건' : '전체 ' + listTotal + '건';
   empty.hidden = shown.length > 0;
   print.disabled = !shown.length;
@@ -629,7 +638,7 @@ function setBusy(busy) {
   open.disabled = restore.disabled = backup.disabled = labelOpen.disabled = registryOpen.disabled = busy;
   download.disabled = busy || !visibleCards().length;
   remainderOpen.disabled = remainderApply.disabled = busy;
-  remainderAll.disabled = busy || !remainder.only;
+  updateRemainderOutputButtons();
 }
 
 function applyCardChanges(additions, repairs, existingCards) {
@@ -940,8 +949,8 @@ function createImagePdf(images, width, height) {
   return new Blob(parts, {type: 'application/pdf'});
 }
 
-async function downloadPdf() {
-  const shown = visibleCards();
+async function downloadPdf(shown = visibleCards(), options = {}) {
+  const {filename = '재물조사_비품목록.pdf', report = setStatus} = options;
   if (open.disabled || !shown.length) return;
   setBusy(true);
   try {
@@ -952,17 +961,17 @@ async function downloadPdf() {
     const total = Math.ceil(shown.length / pageSize);
     const images = [];
     for (let i = 0; i < total; i++) {
-      setStatus('PDF 만드는 중 · ' + (i + 1) + ' / ' + total + '쪽');
+      report('PDF 만드는 중 · ' + (i + 1) + ' / ' + total + '쪽');
       await drawPdfPage(shown.slice(i * pageSize, (i + 1) * pageSize), canvas);
       const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .90));
       if (!image) throw new Error('Could not encode PDF page');
       images.push(new Uint8Array(await image.arrayBuffer()));
     }
-    downloadFile(createImagePdf(images, canvas.width, canvas.height), '재물조사_비품목록.pdf');
-    setStatus('PDF 다운로드를 시작했습니다.');
+    downloadFile(createImagePdf(images, canvas.width, canvas.height), filename);
+    report('PDF 다운로드를 시작했습니다.');
   } catch (error) {
     console.error(error);
-    setStatus('PDF를 만들 수 없습니다. 인쇄 버튼을 눌러 PDF로 저장할 수 있습니다.');
+    report('PDF를 만들 수 없습니다. 인쇄 버튼을 눌러 PDF로 저장할 수 있습니다.');
   } finally {
     setBusy(false);
   }
@@ -1674,6 +1683,9 @@ const remainderOpen = document.getElementById('remainderOpen');
 const remainderText = document.getElementById('remainderText');
 const remainderApply = document.getElementById('remainderApply');
 const remainderAll = document.getElementById('remainderAll');
+const remainderPrint = document.getElementById('remainderPrint');
+const remainderPdf = document.getElementById('remainderPdf');
+const remainderPrintGrid = document.getElementById('remainderPrintGrid');
 const remainderStatus = document.getElementById('remainderStatus');
 const remainderSummary = document.getElementById('remainderSummary');
 let remainder = {codes: [], only: false};
@@ -1769,12 +1781,48 @@ function uniqueScanCodes(codes) {
   return [...new Map(codes.map(code => [scanCodeKey(code),code]).filter(([key])=>key)).values()];
 }
 
-function remainderAllows(card) {
-  return !remainder.only || (card.photo && remainder.codes.some(code => scanCodeKey(code) === scanCodeKey(card.number)));
+function remainingPhotoCards() {
+  const included = new Set(remainder.codes.map(scanCodeKey));
+  return cards.filter(card => !!card.photo && registryAllows(card.number) && included.has(scanCodeKey(card.number)))
+    .sort((first, second) => rankOf(first.number) - rankOf(second.number));
+}
+
+function updateRemainderOutputButtons() {
+  remainderAll.disabled = open.disabled || !remainder.only;
+  remainderPrint.disabled = remainderPdf.disabled = remainderAll.disabled || !remainingPhotoCards().length;
+}
+
+function reportRemainderOutput(message) {
+  remainderStatus.textContent = message;
+}
+
+async function printRemainingPhotos() {
+  if (remainderPrint.disabled) return;
+  const selected = remainingPhotoCards();
+  if (!selected.length) return;
+  setBusy(true);
+  const clear = () => {
+    document.body.classList.remove('print-remainder');
+    remainderPrintGrid.replaceChildren();
+  };
+  try {
+    remainderPrintGrid.replaceChildren(buildPhotoCards(selected));
+    await Promise.all([...remainderPrintGrid.querySelectorAll('img')].map(image => image.decode()));
+    document.body.classList.add('print-remainder');
+    window.addEventListener('afterprint', clear, {once:true});
+    window.print();
+  } catch (error) {
+    clear();
+    window.removeEventListener('afterprint', clear);
+    console.error(error);
+    reportRemainderOutput('남은 사진을 인쇄하지 못했습니다. 등록된 사진을 확인해 주세요.');
+  } finally {
+    setBusy(false);
+  }
 }
 
 function renderRemainder() {
-  remainderAll.disabled = !remainder.only;
+  updateRemainderOutputButtons();
   if (!remainder.codes.length) {
     remainderSummary.textContent = '스캔 PDF를 불러오거나 자산코드를 줄마다 하나씩 입력하세요.';
     return;
@@ -1895,6 +1943,11 @@ remainderApply.addEventListener('click', () => {
   void saveRemainder({codes,only:true});
 });
 remainderAll.addEventListener('click', () => void saveRemainder({...remainder, only:false}));
+remainderPrint.addEventListener('click', () => void printRemainingPhotos());
+remainderPdf.addEventListener('click', () => {
+  if (remainderPdf.disabled) return;
+  void downloadPdf(remainingPhotoCards(), {filename:'재물조사_남은비품사진.pdf', report:reportRemainderOutput});
+});
 
 open.addEventListener('click', () => {
   requestPersistentStorage();
