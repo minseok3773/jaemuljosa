@@ -38,7 +38,20 @@ dialog::backdrop{background:#092418b3}
 dialog img{display:block;max-width:100%;max-height:70vh;margin:auto}
 @media(max-width:580px){main{padding:28px 16px}#grid{gap:10px}.search{width:67%}}
 @page{size:A4;margin:10mm}
-@media print{body,main{background:white;margin:0;padding:0;max-width:none}header,.tools,#status,#storageStatus,.empty,dialog{display:none!important}#grid{display:block}.card{display:inline-block;vertical-align:top;width:calc(50% - 3mm);margin:0 1.5mm 3mm}.photo{height:76mm;background:white}.number{padding:2mm;font-size:10pt}}
+@media print{body,main{background:white;margin:0;padding:0;max-width:none}header,.tools,#status,#storageStatus,.empty,.survey,dialog{display:none!important}#grid{display:block}.card{display:inline-block;vertical-align:top;width:calc(50% - 3mm);margin:0 1.5mm 3mm}.photo{height:76mm;background:white}.number{padding:2mm;font-size:10pt}}
+
+.survey{margin:0 0 16px;padding:12px 16px 16px;border:1px solid var(--line);border-radius:12px;background:white}
+.survey summary{font-weight:800;cursor:pointer;padding:4px 0}
+.survey-help,#surveyStatus,#surveySummary{font-size:.9rem;color:var(--muted)}
+.survey-controls{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:10px 0}
+.survey label,.survey-form label{display:grid;gap:4px;font-size:.86rem;font-weight:700}
+.survey input,.survey select,.survey-form input,.survey-form select,.survey-form textarea{font:inherit;color:var(--ink);background:white;border:1px solid var(--line);border-radius:7px;min-height:38px;padding:6px 9px;max-width:100%}
+.survey-table{max-height:440px;overflow:auto}
+.survey table{border-collapse:collapse;width:100%;min-width:660px;font-size:.88rem;text-align:left}
+.survey th,.survey td{padding:8px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.survey th{background:var(--paper);position:sticky;top:0}
+.survey-edit{min-height:32px;padding:0 10px;white-space:nowrap}
+.survey-form{width:min(430px,70vw);display:grid;gap:12px}.survey-form h2{font-size:1.1rem;margin:0}
 </style>
 </head>
 <body>
@@ -57,12 +70,43 @@ dialog img{display:block;max-width:100%;max-height:70vh;margin:auto}
 <div class="tools"><input id="search" class="search" type="search" placeholder="비품번호 검색" aria-label="비품번호 검색" autocomplete="off"><span><span id="labelCount"></span>　<span id="count" aria-live="polite"></span></span></div>
 <p id="status" role="status" hidden></p>
 <p id="storageStatus" role="status" hidden></p>
+<details id="survey" class="survey">
+<summary>재물조사 기록</summary>
+<p class="survey-help">조사 회차를 만든 뒤 비품별 확인 결과를 기록하세요. 불용 검토는 내부 확인용으로 기록합니다.</p>
+<form id="surveyNew" class="survey-controls">
+  <label>조사일 <input id="surveyDate" type="date" required></label>
+  <label>조사 구분 <select id="surveyKind"><option>정기</option><option>수시</option></select></label>
+  <label>조사자 <input id="surveyAuthor" type="text" maxlength="60" required></label>
+  <button class="button primary" type="submit">조사 시작</button>
+</form>
+<div class="survey-controls">
+  <label>조사 회차 <select id="surveySelect"><option value="">회차 선택</option></select></label>
+  <label>장소·번호 검색 <input id="surveySearch" type="search" placeholder="예: 1층 로비"></label>
+  <label>확인 결과 <select id="surveyFilter"><option value="">전체</option></select></label>
+  <button id="surveyAddItems" class="button" type="button" disabled>현재 비품 추가</button>
+  <button id="surveyCsv" class="button" type="button" disabled>조사 결과 CSV</button>
+</div>
+<p id="surveyStatus" role="status"></p>
+<p id="surveySummary"></p>
+<div class="survey-table" tabindex="0" aria-label="비품별 조사표">
+<table><thead><tr><th scope="col">비품번호</th><th scope="col">기존 사용위치</th><th scope="col">확인 결과</th><th scope="col">실제 위치</th><th scope="col">비고·조치사항</th><th scope="col">기록</th></tr></thead><tbody id="surveyBody"></tbody></table>
+</div>
+</details>
 <section id="grid" aria-label="비품 사진, 번호와 사용위치"></section>
 <p id="empty" class="empty" hidden>검색 결과가 없습니다.</p>
 </main>
 <dialog id="preview" aria-labelledby="previewNumber">
 <div class="dialog-head"><strong id="previewNumber"></strong><form method="dialog"><button class="button">닫기</button></form></div>
 <img id="previewPhoto" alt="">
+</dialog>
+<dialog id="surveyEdit" aria-labelledby="editNumber">
+<form id="surveyEditForm" class="survey-form">
+  <h2 id="editNumber"></h2>
+  <label>확인 결과 <select id="editState"></select></label>
+  <label>실제 위치 <input id="editLocation" type="text" maxlength="100" placeholder="위치가 다를 때 입력"></label>
+  <label>비고·조치사항 <textarea id="editNote" maxlength="300" rows="3"></textarea></label>
+  <div class="actions"><button class="button primary" type="submit">기록 저장</button><button id="surveyCancelEdit" class="button" type="button">취소</button></div>
+</form>
 </dialog>
 <script type="module">
 const pdfBase = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/build/';
@@ -161,6 +205,7 @@ function render() {
   empty.hidden = shown.length > 0;
   print.disabled = !shown.length;
   download.disabled = open.disabled || !shown.length;
+  renderSurvey();
 }
 
 function setStatus(message) {
@@ -255,6 +300,13 @@ async function initialize() {
       request.onerror = () => reject(request.error);
     });
     if (savedLabels?.length) setLabels(savedLabels);
+    const savedSettings = await new Promise((resolve, reject) => {
+      const request = database.transaction('settings').objectStore('settings').getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    for (const round of savedSettings.filter(validSurveyRound)) surveyRounds.set(round.id, round);
+    activeSurvey = [...surveyRounds.values()].sort((a, b) => b.date.localeCompare(a.date))[0]?.id || '';
     const existing = new Set(cards.map(card => numberKey(card.number)));
     let restored = 0;
     for (const card of stored) {
@@ -567,7 +619,7 @@ function downloadFile(blob, filename) {
 
 function downloadBackup() {
   const snapshot = cards.map(({number, location, photo}) => ({number, location: location || '', photo: photo || ''}));
-  const data = JSON.stringify({format: 'asset-photo-backup', version: 1, cards: snapshot, labels: labelSnapshot()});
+  const data = JSON.stringify({format: 'asset-photo-backup', version: 1, cards: snapshot, labels: labelSnapshot(), surveys: [...surveyRounds.values()]});
   downloadFile(new Blob([data], {type: 'application/json'}), '재물조사_비품목록_백업.json');
   setStatus('목록 백업 다운로드를 시작했습니다.');
 }
@@ -583,7 +635,8 @@ async function importBackup(file) {
       && (!card.photo || /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(card.photo));
     if (snapshot.format !== 'asset-photo-backup' || snapshot.version !== 1 ||
         !Array.isArray(snapshot.cards) || !snapshot.cards.every(validCard) ||
-        (snapshot.labels !== undefined && !validLabels(snapshot.labels))) {
+        (snapshot.labels !== undefined && !validLabels(snapshot.labels)) ||
+        (snapshot.surveys !== undefined && (!Array.isArray(snapshot.surveys) || !snapshot.surveys.every(validSurveyRound)))) {
       throw new Error('Invalid backup');
     }
     const existing = new Map(cards.map(card => [numberKey(card.number), card]));
@@ -612,10 +665,21 @@ async function importBackup(file) {
     render();
     const restoredLabels = !labels.size && snapshot.labels?.length;
     const labelsSaved = !restoredLabels || await rememberLabels(snapshot.labels);
+    let surveyCount = 0;
+    let surveySaved = true;
+    for (const round of snapshot.surveys ?? []) {
+      if (surveyRounds.has(round.id)) continue;
+      surveyRounds.set(round.id, round);
+      if (!activeSurvey) activeSurvey = round.id;
+      surveyCount++;
+      if (!await saveSurveyRound(round)) surveySaved = false;
+    }
     render();
     setStatus(`백업에서 비품 ${additions.size}건 추가 · 누락 사진 ${repairs.size}건 보완` +
       (restoredLabels ? ` · 라벨 ${restoredLabels}건 복원` : '') +
-      (labelsSaved ? '' : ' · 라벨을 브라우저에 저장하지 못했습니다.'));
+      (labelsSaved ? '' : ' · 라벨을 브라우저에 저장하지 못했습니다.') +
+      (surveyCount ? ` · 조사 회차 ${surveyCount}건 복원` : '') +
+      (surveySaved ? '' : ' · 조사 기록을 브라우저에 저장하지 못했습니다.'));
   } catch (error) {
     console.error(error);
     setStatus('백업을 불러올 수 없습니다. 이 프로그램에서 만든 백업 파일을 선택해 주세요.');
@@ -743,6 +807,219 @@ async function downloadPdf() {
     setBusy(false);
   }
 }
+
+const surveyStates = ['조사 전', '정상', '위치 불일치', '실물 미확인', '수리 필요', '불용 검토'];
+const survey = document.getElementById('survey');
+const surveySelect = document.getElementById('surveySelect');
+const surveyDate = document.getElementById('surveyDate');
+const surveyKind = document.getElementById('surveyKind');
+const surveyAuthor = document.getElementById('surveyAuthor');
+const surveySearch = document.getElementById('surveySearch');
+const surveyFilter = document.getElementById('surveyFilter');
+const surveyAddItems = document.getElementById('surveyAddItems');
+const surveyCsv = document.getElementById('surveyCsv');
+const surveyStatus = document.getElementById('surveyStatus');
+const surveySummary = document.getElementById('surveySummary');
+const surveyBody = document.getElementById('surveyBody');
+const surveyEdit = document.getElementById('surveyEdit');
+const editNumber = document.getElementById('editNumber');
+const editState = document.getElementById('editState');
+const editLocation = document.getElementById('editLocation');
+const editNote = document.getElementById('editNote');
+const surveyRounds = new Map();
+let activeSurvey = '';
+let editedNumber = '';
+let surveySaving = false;
+
+function localDate() {
+  const date = new Date();
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function currentSurveyItems() {
+  const loaded = new Map(cards.map(card => [numberKey(card.number), card]));
+  const items = Array.from(labels, ([key, label]) => ({
+    number: label.number,
+    expected: label.location || loaded.get(key)?.location || '',
+    source: loaded.has(key) ? '라벨·자산관리카드' : '라벨만 등록'
+  }));
+  for (const card of cards) {
+    if (!labels.has(numberKey(card.number))) {
+      items.push({number: card.number, expected: card.location || '', source: '자산관리카드만 등록'});
+    }
+  }
+  return items.map(item => ({...item, state: surveyStates[0], location: '', note: '', checked: ''}));
+}
+
+function validSurveyRound(round) {
+  return round?.type === 'inventory-survey' && typeof round.id === 'string'
+    && /^[a-zA-Z0-9-]{1,80}$/.test(round.id) && typeof round.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(round.date) && ['정기', '수시'].includes(round.kind)
+    && typeof round.author === 'string' && Array.isArray(round.items)
+    && round.items.every(item => item && surveyStates.includes(item.state) &&
+      ['number', 'expected', 'source', 'location', 'note', 'checked'].every(field => typeof item[field] === 'string'));
+}
+
+async function saveSurveyRound(round) {
+  try {
+    database ??= await openStorage();
+    await new Promise((resolve, reject) => {
+      const tx = database.transaction('settings', 'readwrite', {durability: 'strict'});
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore('settings').put(round, 'survey:' + round.id);
+    });
+    return true;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+async function commitSurveyRound(round) {
+  surveyRounds.set(round.id, round);
+  activeSurvey = round.id;
+  surveySaving = true;
+  renderSurvey();
+  const saved = await saveSurveyRound(round);
+  surveySaving = false;
+  renderSurvey();
+  surveyStatus.textContent = saved ? '조사 기록을 브라우저에 저장했습니다.' : '브라우저에 저장하지 못했습니다. 목록 백업을 내려받아 보관하세요.';
+}
+
+function addOption(select, label, value = label) {
+  const option = document.createElement('option');
+  option.value = value;
+  option.textContent = label;
+  select.append(option);
+}
+
+function renderSurvey() {
+  if (!survey.open) return;
+  const round = surveyRounds.get(activeSurvey);
+  surveySelect.replaceChildren();
+  addOption(surveySelect, '회차 선택', '');
+  for (const item of [...surveyRounds.values()].sort((a, b) => b.date.localeCompare(a.date))) {
+    addOption(surveySelect, [item.date, item.kind, item.author].join(' · '), item.id);
+  }
+  surveySelect.value = activeSurvey;
+  surveyBody.replaceChildren();
+  surveyCsv.disabled = !round || surveySaving;
+  surveyAddItems.disabled = !round || surveySaving;
+  if (!round) {
+    surveySummary.textContent = '비품라벨이나 자산관리카드를 불러온 뒤 조사를 시작할 수 있습니다.';
+    return;
+  }
+  const totals = new Map(surveyStates.map(state => [state, 0]));
+  const query = surveySearch.value.trim().toLocaleLowerCase('ko');
+  const filter = surveyFilter.value;
+  const fragment = document.createDocumentFragment();
+  for (const item of round.items) {
+    totals.set(item.state, totals.get(item.state) + 1);
+    if ((filter && filter !== item.state) ||
+        (query && ![item.number, item.expected, item.location].some(value => value.toLocaleLowerCase('ko').includes(query)))) continue;
+    const row = document.createElement('tr');
+    for (const value of [item.number, item.expected, item.state, item.location, item.note]) {
+      const cell = document.createElement('td');
+      cell.textContent = value || '—';
+      if (value === item.number && item.source === '라벨만 등록') {
+        const source = document.createElement('small');
+        source.textContent = ' · 라벨만 등록';
+        cell.append(source);
+      }
+      row.append(cell);
+    }
+    const cell = document.createElement('td');
+    const edit = document.createElement('button');
+    edit.className = 'button survey-edit';
+    edit.type = 'button';
+    edit.disabled = surveySaving;
+    edit.textContent = '기록';
+    edit.setAttribute('aria-label', item.number + ' 조사 결과 기록');
+    edit.addEventListener('click', () => {
+      editedNumber = numberKey(item.number);
+      editNumber.textContent = item.number + ' · ' + (item.expected || '위치 미기재');
+      editState.value = item.state === surveyStates[0] ? '정상' : item.state;
+      editLocation.value = item.location;
+      editNote.value = item.note;
+      surveyEdit.showModal();
+    });
+    cell.append(edit);
+    row.append(cell);
+    fragment.append(row);
+  }
+  surveyBody.append(fragment);
+  const checked = round.items.length - totals.get(surveyStates[0]);
+  surveySummary.textContent = `전체 ${round.items.length}건 · 조사 기록 ${checked}건 · ` +
+    surveyStates.map(state => `${state} ${totals.get(state)}건`).join(' · ');
+}
+
+function surveyCsvText(round) {
+  const csvCell = value => {
+    const text = String(value);
+    const safe = /^[\s]*[=+\-@]|^[\t\r\n]/.test(text) ? "'" + text : text;
+    return '"' + safe.replace(/"/g, '""') + '"';
+  };
+  const header = ['조사일', '조사 구분', '조사자', '비품번호', '기존 사용위치', '등록 자료', '확인 결과', '실제 위치', '비고·조치사항', '기록 시각'];
+  const body = round.items.map(item => [round.date, round.kind, round.author, item.number, item.expected,
+    item.source, item.state, item.location, item.note, item.checked]);
+  return '\uFEFF' + [header, ...body].map(row => row.map(csvCell).join(',')).join('\r\n');
+}
+
+for (const state of surveyStates) {
+  addOption(surveyFilter, state);
+  addOption(editState, state);
+}
+surveyDate.value = localDate();
+survey.addEventListener('toggle', renderSurvey);
+surveySelect.addEventListener('change', () => {
+  activeSurvey = surveySelect.value;
+  surveyStatus.textContent = '';
+  renderSurvey();
+});
+surveySearch.addEventListener('input', renderSurvey);
+surveyFilter.addEventListener('change', renderSurvey);
+document.getElementById('surveyNew').addEventListener('submit', event => {
+  event.preventDefault();
+  if (surveySaving || open.disabled) return;
+  const author = surveyAuthor.value.trim();
+  const items = currentSurveyItems();
+  if (!author || !items.length) {
+    surveyStatus.textContent = author ? '조사할 비품을 먼저 불러오세요.' : '조사자 이름을 입력하세요.';
+    return;
+  }
+  requestPersistentStorage();
+  surveySearch.value = surveyFilter.value = '';
+  void commitSurveyRound({type: 'inventory-survey', id: crypto.randomUUID(),
+    date: surveyDate.value, kind: surveyKind.value, author, items});
+});
+surveyAddItems.addEventListener('click', () => {
+  const round = surveyRounds.get(activeSurvey);
+  if (!round || surveySaving) return;
+  const existing = new Set(round.items.map(item => numberKey(item.number)));
+  const extra = currentSurveyItems().filter(item => !existing.has(numberKey(item.number)));
+  if (!extra.length) {
+    surveyStatus.textContent = '이 회차에 추가할 새 비품이 없습니다.';
+    return;
+  }
+  void commitSurveyRound({...round, items: [...round.items, ...extra]});
+});
+document.getElementById('surveyEditForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const round = surveyRounds.get(activeSurvey);
+  if (!round || surveySaving) return;
+  const items = round.items.map(item => numberKey(item.number) === editedNumber ? {...item, state: editState.value,
+    location: editLocation.value.trim(), note: editNote.value.trim(),
+    checked: editState.value === surveyStates[0] ? '' : new Date().toISOString()} : item);
+  surveyEdit.close();
+  void commitSurveyRound({...round, items});
+});
+document.getElementById('surveyCancelEdit').addEventListener('click', () => surveyEdit.close());
+surveyCsv.addEventListener('click', () => {
+  const round = surveyRounds.get(activeSurvey);
+  if (!round) return;
+  downloadFile(new Blob([surveyCsvText(round)], {type: 'text/csv;charset=utf-8'}), `재물조사_${round.date}_${round.kind}.csv`);
+});
 
 open.addEventListener('click', () => {
   requestPersistentStorage();
