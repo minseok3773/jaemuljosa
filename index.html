@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: https://cdn.jsdelivr.net; worker-src blob:; img-src data: blob:; style-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: https://cdn.jsdelivr.net https://cdn.sheetjs.com; worker-src blob:; img-src data: blob:; style-src 'unsafe-inline';">
 <title>재물조사 비품 목록</title>
 <style>
 :root{color-scheme:light;--ink:#182a25;--muted:#53655e;--paper:#f6f7f3;--line:#dce3db;--green:#205b46;--white:#fff;font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans CJK KR",system-ui,sans-serif}
@@ -52,6 +52,19 @@ dialog img{display:block;max-width:100%;max-height:70vh;margin:auto}
 .survey th{background:var(--paper);position:sticky;top:0}
 .survey-edit{min-height:32px;padding:0 10px;white-space:nowrap}
 .survey-form{width:min(430px,70vw);display:grid;gap:12px}.survey-form h2{font-size:1.1rem;margin:0}
+
+.disposal-sheet h2{text-align:center;font-size:1.32rem;text-decoration:underline;margin:16px 0}
+.disposal-wrap{overflow:auto}
+.disposal-table{table-layout:fixed}
+.disposal-table th,.disposal-table td{border:1px solid #aeb5af;text-align:center;vertical-align:middle}
+.disposal-table th{background:#e1e4e0;position:static}
+.disposal-table th[scope=rowgroup],.disposal-table th[scope=row]{background:#fff}
+.disposal-table input:not([type=file]),.disposal-table textarea{width:100%;min-width:0}
+.disposal-photo img{display:block;margin:8px auto;max-width:100%;max-height:300px;object-fit:contain}
+.disposal-photo>div{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;align-items:end}
+.disposal-signature>label{max-width:190px;margin:6px auto 12px}
+.disposal-signature>div{display:flex;justify-content:flex-end;align-items:end;gap:6px;margin-bottom:5px}
+.disposal-signature>div label{width:115px}
 </style>
 </head>
 <body>
@@ -92,6 +105,57 @@ dialog img{display:block;max-width:100%;max-height:70vh;margin:auto}
 <table><thead><tr><th scope="col">비품번호</th><th scope="col">기존 사용위치</th><th scope="col">확인 결과</th><th scope="col">실제 위치</th><th scope="col">비고·조치사항</th><th scope="col">기록</th></tr></thead><tbody id="surveyBody"></tbody></table>
 </div>
 </details>
+<details id="registryPanel" class="survey">
+  <summary>고정자산대장 대조</summary>
+  <p class="survey-help">엑셀 대장의 운영 비품을 기준으로 자산관리카드 PDF와 대조합니다.</p>
+  <div class="survey-controls">
+    <button id="registryOpen" class="button" type="button">고정자산대장 엑셀 불러오기</button>
+    <input id="registryFile" type="file" accept=".xlsx" hidden>
+    <label>대조 결과 <select id="registryFilter"><option value="">전체 운영 비품</option><option>코드 일치</option><option>위치 차이</option><option>PDF 미등록</option></select></label>
+    <label>자산코드·품명 검색 <input id="registrySearch" type="search"></label>
+  </div>
+  <p id="registryStatus" role="status"></p>
+  <p id="registrySummary" class="survey-help"></p>
+  <div class="survey-table" tabindex="0" aria-label="운영 비품 대조표">
+    <table><thead><tr><th scope="col">자산코드</th><th scope="col">자산명</th><th scope="col">엑셀 위치</th><th scope="col">PDF 위치</th><th scope="col">대조 결과</th></tr></thead><tbody id="registryRows"></tbody></table>
+  </div>
+</details>
+<details id="disposalPanel" class="survey">
+  <summary>불용대장</summary>
+  <div class="survey-controls">
+    <label>저장된 폐기 조서 <select id="disposalSelect"></select></label>
+    <button id="disposalNew" class="button" type="button">새 조서</button>
+    <label>비품 선택 <select id="disposalSource"></select></label>
+    <button id="disposalFill" class="button" type="button">비품 정보 가져오기</button>
+  </div>
+  <form id="disposalForm" class="disposal-sheet">
+    <h2>불 용 품 폐 기 (해 체) 조 서</h2>
+    <div class="disposal-wrap">
+    <table class="disposal-table">
+      <colgroup><col style="width:13%"><col style="width:19%"><col style="width:8%"><col style="width:20%"><col style="width:9%"><col style="width:18%"><col style="width:13%"></colgroup>
+      <tbody>
+        <tr><th rowspan="2" scope="rowgroup">사용<br>부서<br>및<br>장소</th><th colspan="2">품 명</th><th colspan="2">사용 장소</th><th colspan="2">폐기수량</th></tr>
+        <tr><td colspan="2"><input name="name" aria-label="품명" maxlength="60" required></td><td colspan="2"><input name="place" aria-label="사용 장소" maxlength="80"></td><td colspan="2"><input name="discardCount" aria-label="폐기수량" type="number" min="1" step="1" required></td></tr>
+        <tr><th rowspan="2" scope="rowgroup">기본<br>정보</th><th>자산코드</th><th>단위</th><th>규격</th><th>수 량</th><th>취득단가</th><th>처리비용</th></tr>
+        <tr><td><input name="code" aria-label="자산코드" maxlength="40" required></td><td><input name="unit" aria-label="단위" maxlength="12"></td><td><input name="spec" aria-label="규격" maxlength="40"></td><td><input name="count" aria-label="수량" type="number" min="0" step="1"></td><td><input name="cost" aria-label="취득단가" inputmode="decimal" maxlength="25"></td><td><input name="expense" aria-label="처리비용" inputmode="decimal" maxlength="25"></td></tr>
+        <tr><th scope="row">폐기사유</th><td colspan="6"><textarea name="reason" aria-label="폐기사유" maxlength="180" rows="2"></textarea></td></tr>
+        <tr><th scope="row">사 진</th><td colspan="6" class="disposal-photo"><img id="disposalPhoto" alt="폐기 비품 사진" hidden><div><label>사진 선택 <input id="disposalPhotoFile" type="file" accept="image/jpeg,image/png,image/webp"></label><button id="disposalClearPhoto" class="button" type="button">사진 지우기</button></div></td></tr>
+        <tr><td colspan="7" class="disposal-signature">
+          <label>작성일 <input name="date" type="date" required></label>
+          <div><label>조사자 <input name="inspectorRole" aria-label="조사자 직위" maxlength="24" placeholder="직위"></label><label>성명 <input name="inspectorName" aria-label="조사자 성명" maxlength="24"></label><span>(인)</span></div>
+          <div><label>확인자 <input name="reviewerRole" aria-label="확인자 직위" maxlength="24" placeholder="직위"></label><label>성명 <input name="reviewerName" aria-label="확인자 성명" maxlength="24"></label><span>(인)</span></div>
+        </td></tr>
+      </tbody>
+    </table>
+    </div>
+    <div class="survey-controls">
+      <button type="submit" class="button primary">조서 저장</button>
+      <button id="disposalDownload" type="button" class="button">현재 조서 HWPX</button>
+      <button id="disposalDownloadAll" type="button" class="button" disabled>저장된 전체 HWPX</button>
+    </div>
+  </form>
+  <p id="disposalStatus" role="status"></p>
+</details>
 <section id="grid" aria-label="비품 사진, 번호와 사용위치"></section>
 <p id="empty" class="empty" hidden>검색 결과가 없습니다.</p>
 </main>
@@ -108,6 +172,7 @@ dialog img{display:block;max-width:100%;max-height:70vh;margin:auto}
   <div class="actions"><button class="button primary" type="submit">기록 저장</button><button id="surveyCancelEdit" class="button" type="button">취소</button></div>
 </form>
 </dialog>
+<script id="hwpxTemplate" type="text/plain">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</script>
 <script type="module">
 const pdfBase = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/build/';
 let pdf;
@@ -146,7 +211,7 @@ const pendingCards = new Map();
 function visibleCards() {
   const query = search.value.trim().toLocaleLowerCase('ko');
   return cards
-    .filter(card => card.number.toLocaleLowerCase('ko').includes(query))
+    .filter(card => registryAllows(card.number) && card.number.toLocaleLowerCase('ko').includes(query))
     .sort((first, second) => rankOf(first.number) - rankOf(second.number));
 }
 
@@ -156,8 +221,9 @@ function cardLocation(card, labelEntry) {
 
 function render() {
   const shown = visibleCards();
+  const listTotal = cards.filter(card => registryAllows(card.number)).length;
   labelCount.textContent = labels.size ? `라벨 ${labels.size}건` : '라벨 미등록';
-  empty.textContent = cards.length ? '검색 결과가 없습니다.' : '자산관리카드 PDF 또는 목록 백업을 불러오세요.';
+  empty.textContent = listTotal ? '검색 결과가 없습니다.' : registry.size ? '대장에 있는 운영 비품의 자산관리카드 PDF를 불러오세요.' : '자산관리카드 PDF 또는 목록 백업을 불러오세요.';
   const fragment = document.createDocumentFragment();
   for (const card of shown) {
     const {number, photo} = card;
@@ -201,11 +267,13 @@ function render() {
     fragment.append(tile);
   }
   grid.replaceChildren(fragment);
-  count.textContent = search.value.trim() ? shown.length + '건 / 전체 ' + cards.length + '건' : '전체 ' + cards.length + '건';
+  count.textContent = search.value.trim() ? shown.length + '건 / 전체 ' + listTotal + '건' : '전체 ' + listTotal + '건';
   empty.hidden = shown.length > 0;
   print.disabled = !shown.length;
   download.disabled = open.disabled || !shown.length;
   renderSurvey();
+  renderRegistry();
+  renderDisposal();
 }
 
 function setStatus(message) {
@@ -305,6 +373,9 @@ async function initialize() {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
+    const savedRegistry = await readSettings('asset-registry');
+    if (validRegistry(savedRegistry)) setRegistry(savedRegistry);
+    for (const record of savedSettings.filter(validDisposal)) disposalRecords.set(record.id, record);
     for (const round of savedSettings.filter(validSurveyRound)) surveyRounds.set(round.id, round);
     activeSurvey = [...surveyRounds.values()].sort((a, b) => b.date.localeCompare(a.date))[0]?.id || '';
     const existing = new Set(cards.map(card => numberKey(card.number)));
@@ -503,7 +574,7 @@ async function addPdfs(files) {
 }
 
 function setBusy(busy) {
-  open.disabled = restore.disabled = backup.disabled = labelOpen.disabled = busy;
+  open.disabled = restore.disabled = backup.disabled = labelOpen.disabled = registryOpen.disabled = busy;
   download.disabled = busy || !visibleCards().length;
 }
 
@@ -619,7 +690,7 @@ function downloadFile(blob, filename) {
 
 function downloadBackup() {
   const snapshot = cards.map(({number, location, photo}) => ({number, location: location || '', photo: photo || ''}));
-  const data = JSON.stringify({format: 'asset-photo-backup', version: 1, cards: snapshot, labels: labelSnapshot(), surveys: [...surveyRounds.values()]});
+  const data = JSON.stringify({format: 'asset-photo-backup', version: 1, cards: snapshot, labels: labelSnapshot(), surveys: [...surveyRounds.values()], registry: [...registry.values()], disposals: [...disposalRecords.values()]});
   downloadFile(new Blob([data], {type: 'application/json'}), '재물조사_비품목록_백업.json');
   setStatus('목록 백업 다운로드를 시작했습니다.');
 }
@@ -636,7 +707,9 @@ async function importBackup(file) {
     if (snapshot.format !== 'asset-photo-backup' || snapshot.version !== 1 ||
         !Array.isArray(snapshot.cards) || !snapshot.cards.every(validCard) ||
         (snapshot.labels !== undefined && !validLabels(snapshot.labels)) ||
-        (snapshot.surveys !== undefined && (!Array.isArray(snapshot.surveys) || !snapshot.surveys.every(validSurveyRound)))) {
+        (snapshot.surveys !== undefined && (!Array.isArray(snapshot.surveys) || !snapshot.surveys.every(validSurveyRound))) ||
+        (snapshot.registry !== undefined && !validRegistry(snapshot.registry)) ||
+        (snapshot.disposals !== undefined && (!Array.isArray(snapshot.disposals) || !snapshot.disposals.every(validDisposal)))) {
       throw new Error('Invalid backup');
     }
     const existing = new Map(cards.map(card => [numberKey(card.number), card]));
@@ -674,12 +747,30 @@ async function importBackup(file) {
       surveyCount++;
       if (!await saveSurveyRound(round)) surveySaved = false;
     }
+    const recoveredRegistry = !registry.size && snapshot.registry?.length;
+    let registrySaved = true;
+    if (recoveredRegistry) {
+      setRegistry(snapshot.registry);
+      registrySaved = await writeSettings('asset-registry', snapshot.registry);
+    }
+    let disposalCount = 0;
+    let disposalsSaved = true;
+    for (const row of snapshot.disposals ?? []) {
+      if (disposalRecords.has(row.id)) continue;
+      disposalRecords.set(row.id, row);
+      disposalCount++;
+      if (!await writeSettings('disposal:' + row.id, row)) disposalsSaved = false;
+    }
     render();
     setStatus(`백업에서 비품 ${additions.size}건 추가 · 누락 사진 ${repairs.size}건 보완` +
       (restoredLabels ? ` · 라벨 ${restoredLabels}건 복원` : '') +
       (labelsSaved ? '' : ' · 라벨을 브라우저에 저장하지 못했습니다.') +
       (surveyCount ? ` · 조사 회차 ${surveyCount}건 복원` : '') +
-      (surveySaved ? '' : ' · 조사 기록을 브라우저에 저장하지 못했습니다.'));
+      (surveySaved ? '' : ' · 조사 기록을 브라우저에 저장하지 못했습니다.') +
+      (recoveredRegistry ? ` · 고정자산대장 ${recoveredRegistry}건 복원` : '') +
+      (registrySaved ? '' : ' · 고정자산대장을 브라우저에 저장하지 못했습니다.') +
+      (disposalCount ? ` · 폐기 조서 ${disposalCount}건 복원` : '') +
+      (disposalsSaved ? '' : ' · 폐기 조서를 브라우저에 저장하지 못했습니다.'));
   } catch (error) {
     console.error(error);
     setStatus('백업을 불러올 수 없습니다. 이 프로그램에서 만든 백업 파일을 선택해 주세요.');
@@ -838,6 +929,14 @@ function localDate() {
 
 function currentSurveyItems() {
   const loaded = new Map(cards.map(card => [numberKey(card.number), card]));
+  if (registry.size) {
+    return [...registry.values()].filter(asset => asset.state === '운영')
+      .sort((a,b) => rankOf(a.number) - rankOf(b.number))
+      .map(asset => ({number:asset.number,
+        expected:asset.location || labels.get(numberKey(asset.number))?.location || loaded.get(numberKey(asset.number))?.location || '',
+        source:loaded.has(numberKey(asset.number)) ? '고정자산대장·자산관리카드' : '고정자산대장만 등록',
+        state:surveyStates[0], location:'', note:'', checked:''}));
+  }
   const items = Array.from(labels, ([key, label]) => ({
     number: label.number,
     expected: label.location || loaded.get(key)?.location || '',
@@ -922,9 +1021,9 @@ function renderSurvey() {
     for (const value of [item.number, item.expected, item.state, item.location, item.note]) {
       const cell = document.createElement('td');
       cell.textContent = value || '—';
-      if (value === item.number && item.source === '라벨만 등록') {
+      if (value === item.number && /만 등록$/.test(item.source)) {
         const source = document.createElement('small');
-        source.textContent = ' · 라벨만 등록';
+        source.textContent = ' · ' + item.source;
         cell.append(source);
       }
       row.append(cell);
@@ -1020,6 +1119,443 @@ surveyCsv.addEventListener('click', () => {
   if (!round) return;
   downloadFile(new Blob([surveyCsvText(round)], {type: 'text/csv;charset=utf-8'}), `재물조사_${round.date}_${round.kind}.csv`);
 });
+
+const registryPanel = document.getElementById('registryPanel');
+const registryOpen = document.getElementById('registryOpen');
+const registryFile = document.getElementById('registryFile');
+const registryFilter = document.getElementById('registryFilter');
+const registrySearch = document.getElementById('registrySearch');
+const registryStatus = document.getElementById('registryStatus');
+const registrySummary = document.getElementById('registrySummary');
+const registryRows = document.getElementById('registryRows');
+const registry = new Map();
+
+function readSettings(key) {
+  return new Promise((resolve, reject) => {
+    const req = database.transaction('settings').objectStore('settings').get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function writeSettings(key, value) {
+  try {
+    database ??= await openStorage();
+    await new Promise((resolve, reject) => {
+      const tx = database.transaction('settings', 'readwrite', {durability: 'strict'});
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore('settings').put(value, key);
+    });
+    return true;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
+function registryAllows(number) {
+  return !registry.size || registry.get(numberKey(number))?.state === '운영';
+}
+
+const registryFields = ['number', 'name', 'state', 'location', 'count', 'category'];
+function validRegistry(rows) {
+  return Array.isArray(rows) && rows.every(row => row &&
+    registryFields.every(key => typeof row[key] === 'string') && numberKey(row.number) && row.state);
+}
+
+function setRegistry(rows) {
+  registry.clear();
+  for (const asset of rows) registry.set(numberKey(asset.number), asset);
+}
+
+function excelAssets(xlsx, book) {
+  const fields = {'자산코드':'number','자산명':'name','자산상태':'state','자산위치':'location','현재수량':'count','자산분류':'category'};
+  const text = cell => String(cell ?? '').trim();
+  for (const name of book.SheetNames) {
+    const sheet = book.Sheets[name];
+    if (!sheet['!ref']) continue;
+    const rows = xlsx.utils.sheet_to_json(sheet, {header: 1, raw: false, defval: '', blankrows: false});
+    const header = rows.findIndex(row => ['자산코드','자산상태'].every(k => row.some(col => text(col).replace(/\s/g,'') === k)));
+    if (header < 0) continue;
+    const headings = new Map(rows[header].map((col,index) => [text(col).replace(/\s/g,''), index]));
+    return rows.slice(header + 1).map(row => Object.fromEntries(Object.entries(fields)
+      .map(([label, key]) => [key, text(row[headings.get(label)])])))
+      .filter(row => numberKey(row.number) && row.state);
+  }
+  return [];
+}
+
+function renderRegistry() {
+  if (!registryPanel.open) return;
+  registryRows.replaceChildren();
+  if (!registry.size) {
+    registrySummary.textContent = '고정자산대장을 불러오면 운영 비품만 표시하고 자산코드를 대조합니다.';
+    return;
+  }
+  const pdfCards = new Map(cards.map(card => [numberKey(card.number), card]));
+  const query = registrySearch.value.trim().toLocaleLowerCase('ko');
+  const filter = registryFilter.value;
+  let operating = 0, matched = 0, moved = 0, missing = 0;
+  const fragment = document.createDocumentFragment();
+  for (const [key, asset] of registry) {
+    if (asset.state !== '운영') continue;
+    operating++;
+    const card = pdfCards.get(key);
+    let result = 'PDF 미등록';
+    if (!card) {
+      missing++;
+    } else {
+      matched++;
+      if (card.location && asset.location && numberKey(card.location) !== numberKey(asset.location)) {
+        result = '위치 차이';
+        moved++;
+      } else {
+        result = '코드 일치';
+      }
+    }
+    if ((filter && filter !== result) || (query && ![asset.number, asset.name].some(v => v.toLocaleLowerCase('ko').includes(query)))) continue;
+    const tr = document.createElement('tr');
+    for (const value of [asset.number, asset.name, asset.location, card?.location, result]) {
+      const td = document.createElement('td');
+      td.textContent = value || '—';
+      tr.append(td);
+    }
+    fragment.append(tr);
+  }
+  registryRows.append(fragment);
+  const omitted = cards.filter(card => !registryAllows(card.number));
+  const unknown = omitted.filter(card => !registry.has(numberKey(card.number))).length;
+  registrySummary.textContent = `운영 ${operating}건 · 자산코드 일치 ${matched}건(위치 차이 ${moved}건) · PDF 미등록 ${missing}건 · 운영 외 자산 ${registry.size-operating}건 제외` +
+    (omitted.length ? ` · 표시에서 제외된 PDF 비품 ${omitted.length}건(대장 미등록 ${unknown}건)` : '');
+}
+
+async function importRegistry(file) {
+  if (!file || open.disabled) return;
+  setBusy(true);
+  registryStatus.textContent = '고정자산대장을 읽는 중입니다.';
+  try {
+    const xlsx = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
+    const book = xlsx.read(await file.arrayBuffer(), {type:'array', nodim:true});
+    const rows = excelAssets(xlsx, book);
+    if (!validRegistry(rows) || !rows.length) throw new Error('No asset data');
+    if (new Set(rows.map(row => numberKey(row.number))).size !== rows.length) {
+      registryStatus.textContent = '엑셀에 중복 자산코드가 있습니다. 중복을 확인한 뒤 다시 불러오세요.';
+      return;
+    }
+    setRegistry(rows);
+    const saved = await writeSettings('asset-registry', rows);
+    registryStatus.textContent = saved ? '고정자산대장을 저장했습니다.' : '브라우저에 저장하지 못했습니다. 목록 백업을 이용해 주세요.';
+    render();
+  } catch (error) {
+    console.error(error);
+    registryStatus.textContent = '고정자산대장을 읽지 못했습니다. 자산코드와 자산상태 열이 있는 XLSX 파일과 인터넷 연결을 확인해 주세요.';
+  } finally {
+    registryFile.value = '';
+    setBusy(false);
+  }
+}
+
+registryOpen.addEventListener('click', () => {
+  requestPersistentStorage();
+  registryFile.click();
+});
+registryFile.addEventListener('change', () => void importRegistry(registryFile.files[0]));
+registryPanel.addEventListener('toggle', renderRegistry);
+registryFilter.addEventListener('change', renderRegistry);
+registrySearch.addEventListener('input', renderRegistry);
+
+let hwpxTemplate;
+async function loadHwpxTemplate() {
+  if (hwpxTemplate) return hwpxTemplate;
+  const encoded = document.getElementById('hwpxTemplate').textContent.trim();
+  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+  const input = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  hwpxTemplate = await new Response(input).json();
+  return hwpxTemplate;
+}
+
+function xmlText(value) {
+  return String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+    .replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[char]));
+}
+
+const crcTable = Uint32Array.from({length:256}, (_, i) => {
+  for (let j = 0; j < 8; j++) i = i & 1 ? 0xedb88320 ^ (i >>> 1) : i >>> 1;
+  return i >>> 0;
+});
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = crcTable[(crc ^ byte) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zipHwpx(entries) {
+  const encoder = new TextEncoder();
+  const files = [];
+  const directory = [];
+  let offset = 0, directorySize = 0;
+  function header(length, signature) {
+    const bytes = new Uint8Array(length), view = new DataView(bytes.buffer);
+    const u16 = (i, value) => view.setUint16(i, value, true);
+    const u32 = (i, value) => view.setUint32(i, value, true);
+    u32(0, signature);
+    return {bytes,u16,u32};
+  }
+  for (const [path, value] of entries) {
+    const name = encoder.encode(path);
+    const data = typeof value === 'string' ? encoder.encode(value) : value;
+    const crc = crc32(data);
+    const local = header(30,0x04034b50);
+    local.u16(4,20); local.u16(6,0x800); local.u16(12,33);
+    local.u32(14,crc); local.u32(18,data.length); local.u32(22,data.length); local.u16(26,name.length);
+    const central = header(46,0x02014b50);
+    central.u16(4,20); central.u16(6,20); central.u16(8,0x800); central.u16(14,33);
+    central.u32(16,crc); central.u32(20,data.length); central.u32(24,data.length); central.u16(28,name.length);
+    central.u32(42,offset);
+    files.push(local.bytes,name,data);
+    directory.push(central.bytes,name);
+    offset += local.bytes.length + name.length + data.length;
+    directorySize += central.bytes.length + name.length;
+  }
+  const end = header(22,0x06054b50);
+  end.u16(8,entries.length); end.u16(10,entries.length);
+  end.u32(12,directorySize); end.u32(16,offset);
+  return new Blob([...files,...directory,end.bytes], {type:'application/hwp+zip'});
+}
+
+async function disposalPicture(data, template, number) {
+  const image = new Image();
+  image.src = data;
+  await image.decode();
+  const pixelWidth = image.naturalWidth, pixelHeight = image.naturalHeight;
+  if (!pixelWidth || !pixelHeight) throw new Error('Invalid image');
+  const scale = Math.min(25849 / pixelWidth, 21900 / pixelHeight);
+  const width = Math.round(pixelWidth * scale), height = Math.round(pixelHeight * scale);
+  const baseWidth = pixelWidth * 100, baseHeight = pixelHeight * 100;
+  const values = {
+    ORG_W:baseWidth, ORG_H:baseHeight, PIC_W:width, PIC_H:height,
+    HALF_W:Math.round(width/2), HALF_H:Math.round(height/2),
+    CLIP_W:pixelWidth*75, CLIP_H:pixelHeight*75, SCALE_X:width/baseWidth, SCALE_Y:height/baseHeight,
+    PHOTO_REF:'photo'+number
+  };
+  return template.replace(/__([A-Z_]+)__/g, (_, key) => String(values[key]));
+}
+
+async function makeDisposalHwpx(records) {
+  const template = await loadHwpxTemplate();
+  const entries = Object.entries(template.files);
+  const section = [];
+  const imageManifest = [];
+  let paraId = 0;
+  for (const [i, row] of records.entries()) {
+    const [year, month, day] = row.date.split('-');
+    const fields = {
+      NAME:row.name, PLACE:row.place, DISCARD_COUNT:row.discardCount, CODE:row.code, UNIT:row.unit,
+      SPEC:row.spec, COUNT:row.count, COST:row.cost, EXPENSE:row.expense,
+      REASON:row.reason.replace(/\r?\n/g,' '), DATE:year + '년  ' + Number(month) + '월  ' + Number(day) + '일',
+      INV_ROLE:row.inspectorRole, INV_NAME:row.inspectorName, REV_ROLE:row.reviewerRole, REV_NAME:row.reviewerName
+    };
+    const number = i + 1;
+    let picture = '';
+    if (row.photo) {
+      picture = await disposalPicture(row.photo, template.picture, number);
+      const path = `BinData/photo${number}.jpg`;
+      imageManifest.push(`<opf:item id="photo${number}" href="${path}" media-type="image/jpeg" isEmbeded="1"/>`);
+      entries.push([path, Uint8Array.from(atob(row.photo.split(',')[1]), c => c.charCodeAt(0))]);
+    }
+    const tokens = /<hp:t>__PHOTO_FRAGMENT__<\/hp:t>|__([A-Z_]+)__|99000100[123]|<hp:p id="\d+"/g;
+    section.push((i === 0 ? template.first : template.later)
+      .replace(tokens, (token, field) => {
+        if (field) return xmlText(fields[field]);
+        if (token.startsWith('<hp:p ')) return `<hp:p id="${paraId++}"`;
+        if (token.startsWith('99000100')) return String(Number(token) + i * 10);
+        return picture.replace(/99000100[23]/g, id => String(Number(id) + i * 10)) || '<hp:t/>';
+      }));
+  }
+  const hpf = entries.find(entry => entry[0] === 'Contents/content.hpf');
+  hpf[1] = hpf[1].replace(/<opf:item id="__IMAGE_MANIFEST__"\s*\/>/, imageManifest.join(''));
+  entries.push(['Contents/section0.xml', template.prefix + section.join('') + '</hs:sec>']);
+  return zipHwpx(entries);
+}
+
+const disposalPanel = document.getElementById('disposalPanel');
+const disposalForm = document.getElementById('disposalForm');
+const disposalSelect = document.getElementById('disposalSelect');
+const disposalSource = document.getElementById('disposalSource');
+const disposalPhoto = document.getElementById('disposalPhoto');
+const disposalPhotoFile = document.getElementById('disposalPhotoFile');
+const disposalStatus = document.getElementById('disposalStatus');
+const disposalDownloadAll = document.getElementById('disposalDownloadAll');
+const disposalFields = ['name','place','discardCount','code','unit','spec','count','cost','expense','reason','date',
+  'inspectorRole','inspectorName','reviewerRole','reviewerName'];
+const disposalRecords = new Map();
+let activeDisposal = '';
+let disposalPhotoData = '';
+let disposalBusy = false;
+let disposalDirty = false;
+
+function validDisposal(row) {
+  return row?.type === 'inventory-disposal' && typeof row.id === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(row.id)
+    && disposalFields.every(field => typeof row[field] === 'string')
+    && /^\d{4}-\d{2}-\d{2}$/.test(row.date)
+    && typeof row.photo === 'string' && (!row.photo || /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(row.photo));
+}
+
+function renderDisposal() {
+  if (!disposalPanel.open) return;
+  const selected = disposalSource.value;
+  disposalSource.replaceChildren();
+  addOption(disposalSource, '비품 선택', '');
+  const sources = new Map([...registry].filter(([, asset]) => asset.state === '운영')
+    .map(([key,asset]) => [key, asset.number + ' ' + asset.name]));
+  for (const card of cards) {
+    const key = numberKey(card.number);
+    if (registryAllows(card.number) && !sources.has(key)) sources.set(key, card.number);
+  }
+  for (const [key,name] of sources) addOption(disposalSource,name,key);
+  disposalSource.value = sources.has(selected) ? selected : '';
+  disposalSelect.replaceChildren();
+  addOption(disposalSelect, '새 조서', '');
+  for (const row of [...disposalRecords.values()].sort((a,b) => b.date.localeCompare(a.date))) {
+    addOption(disposalSelect,`${row.date} · ${row.code} · ${row.name}`,row.id);
+  }
+  disposalSelect.value = activeDisposal;
+  disposalDownloadAll.disabled = !disposalRecords.size || disposalBusy;
+}
+
+function disposalField(key) {
+  return disposalForm.elements.namedItem(key);
+}
+
+function setDisposalPhoto(value) {
+  disposalPhotoData = value;
+  if (value) disposalPhoto.src = value;
+  else disposalPhoto.removeAttribute('src');
+  disposalPhoto.hidden = !value;
+}
+
+function editDisposal(row) {
+  activeDisposal = row?.id || '';
+  disposalForm.reset();
+  for (const key of disposalFields) disposalField(key).value = row?.[key] || '';
+  if (!row) disposalField('date').value = localDate();
+  setDisposalPhoto(row?.photo || '');
+  disposalDirty = false;
+  disposalStatus.textContent = '';
+  renderDisposal();
+}
+
+function readDisposal() {
+  return {type:'inventory-disposal', id: activeDisposal || crypto.randomUUID(), photo: disposalPhotoData,
+    ...Object.fromEntries(disposalFields.map(key => [key,disposalField(key).value.trim()]))};
+}
+
+function changeDisposal(row) {
+  if (disposalBusy || (disposalDirty && !window.confirm('저장하지 않은 입력이 있습니다. 다른 조서를 열까요?'))) {
+    disposalSelect.value = activeDisposal;
+    return;
+  }
+  editDisposal(row);
+}
+
+async function uploadDisposalPhoto(file) {
+  if (!file || disposalBusy) return;
+  disposalBusy = true;
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1,1400/Math.max(image.naturalWidth,image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height = Math.max(1,Math.round(image.naturalHeight*scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    setDisposalPhoto(canvas.toDataURL('image/jpeg',.89));
+    disposalDirty = true;
+  } catch (error) {
+    console.error(error);
+    disposalStatus.textContent = '사진을 읽지 못했습니다. JPG, PNG 또는 WebP 파일을 선택해 주세요.';
+  } finally {
+    disposalPhotoFile.value = '';
+    disposalBusy = false;
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function exportDisposal(records, filename) {
+  if (disposalBusy || !records.length) return;
+  disposalBusy = true;
+  disposalStatus.textContent = '편집 가능한 HWPX를 만드는 중입니다.';
+  renderDisposal();
+  try {
+    downloadFile(await makeDisposalHwpx(records), filename);
+    disposalStatus.textContent = `HWPX ${records.length}건의 다운로드를 시작했습니다.`;
+  } catch (error) {
+    console.error(error);
+    disposalStatus.textContent = 'HWPX를 만들지 못했습니다. 입력과 사진 파일을 확인해 주세요.';
+  } finally {
+    disposalBusy = false;
+    renderDisposal();
+  }
+}
+
+disposalPanel.addEventListener('toggle', renderDisposal);
+disposalSelect.addEventListener('change', () => changeDisposal(disposalRecords.get(disposalSelect.value)));
+document.getElementById('disposalNew').addEventListener('click', () => changeDisposal());
+document.getElementById('disposalFill').addEventListener('click', () => {
+  if (disposalBusy) return;
+  const key = disposalSource.value;
+  if (!key) {
+    disposalStatus.textContent = '가져올 비품을 선택해 주세요.';
+    return;
+  }
+  const asset = registry.get(key), label = labels.get(key);
+  const card = cards.find(item => numberKey(item.number) === key);
+  disposalField('code').value = asset?.number || card?.number || label?.number || key;
+  disposalField('place').value = asset?.location || label?.location || card?.location || '';
+  if (asset?.name) disposalField('name').value = asset.name;
+  if (asset?.count) disposalField('count').value = asset.count.replace(/,/g,'');
+  if (card?.photo) setDisposalPhoto(card.photo);
+  disposalDirty = true;
+  disposalStatus.textContent = '선택한 비품의 정보를 가져왔습니다.';
+});
+disposalForm.addEventListener('input', () => {disposalDirty = true;});
+disposalPhotoFile.addEventListener('change', () => void uploadDisposalPhoto(disposalPhotoFile.files[0]));
+document.getElementById('disposalClearPhoto').addEventListener('click', () => {
+  if (disposalBusy) return;
+  setDisposalPhoto('');
+  disposalDirty = true;
+});
+disposalForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (disposalBusy) return;
+  const row = readDisposal();
+  if (!row.name || !row.code || !validDisposal(row)) {
+    disposalStatus.textContent = '품명과 자산코드, 작성일을 확인해 주세요.';
+    return;
+  }
+  disposalBusy = true;
+  requestPersistentStorage();
+  disposalRecords.set(row.id, row);
+  activeDisposal = row.id;
+  disposalDirty = false;
+  const saved = await writeSettings('disposal:' + row.id,row);
+  disposalStatus.textContent = saved ? '조서를 저장했습니다.' : '브라우저에 저장하지 못했습니다. 목록 백업을 이용해 주세요.';
+  disposalBusy = false;
+  renderDisposal();
+});
+document.getElementById('disposalDownload').addEventListener('click', () => {
+  if (!disposalForm.reportValidity()) return;
+  const row = readDisposal();
+  if (row.name && row.code && validDisposal(row)) void exportDisposal([row], `불용품_폐기조서_${row.date}.hwpx`);
+});
+disposalDownloadAll.addEventListener('click', () => void exportDisposal([...disposalRecords.values()], '불용대장.hwpx'));
+editDisposal();
 
 open.addEventListener('click', () => {
   requestPersistentStorage();
