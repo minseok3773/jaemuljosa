@@ -141,7 +141,7 @@ details.survey>summary{scroll-margin-top:12px}
     <button id="disposalNew" class="button" type="button">새 조서</button>
     <label>비품 선택 <select id="disposalSource"></select></label>
     <button id="disposalFill" class="button" type="button">비품 정보 가져오기</button>
-    <span id="disposalSearchHint" class="survey-help">품명 칸에 신발장처럼 이름을 입력하고 목록에서 선택하세요.</span>
+    <span id="disposalSearchHint" class="survey-help">비품을 선택하거나 품명으로 검색하면 등록된 정보가 자동으로 채워집니다.</span>
   </div>
   <form id="disposalForm" class="disposal-sheet">
     <h2>불 용 품 폐 기 (해 체) 조 서</h2>
@@ -1252,17 +1252,24 @@ function setRegistry(rows) {
 }
 
 function excelAssets(xlsx, book) {
-  const fields = {'자산코드':'number','자산명':'name','자산상태':'state','자산위치':'location','현재수량':'count','자산분류':'category','단위':'unit','규격':'spec','취득단가':'cost'};
+  const fields = {
+    number: ['자산코드'], name: ['자산명','품명'], state: ['자산상태'],
+    location: ['자산위치','사용위치'], count: ['현재수량','수량'], category: ['자산분류'],
+    unit: ['단위','수량단위'], spec: ['규격'], cost: ['취득단가'],
+    expense: ['처리비용','폐기처리비용'],
+    acquisitionCount: ['취득수량'], acquisitionAmount: ['취득금액','자산금액']
+  };
   const text = cell => String(cell ?? '').trim();
+  const heading = cell => text(cell).replace(/\s/g,'').replace(/\(원\)$/,'');
   for (const name of book.SheetNames) {
     const sheet = book.Sheets[name];
     if (!sheet['!ref']) continue;
     const rows = xlsx.utils.sheet_to_json(sheet, {header: 1, raw: false, defval: '', blankrows: false});
-    const header = rows.findIndex(row => ['자산코드','자산상태'].every(k => row.some(col => text(col).replace(/\s/g,'') === k)));
+    const header = rows.findIndex(row => ['자산코드','자산상태'].every(key => row.some(cell => heading(cell) === key)));
     if (header < 0) continue;
-    const headings = new Map(rows[header].map((col,index) => [text(col).replace(/\s/g,''), index]));
+    const headings = new Map(rows[header].map((cell,index) => [heading(cell), index]));
     return rows.slice(header + 1).map(row => Object.fromEntries(Object.entries(fields)
-      .map(([label, key]) => [key, text(row[headings.get(label)])])))
+      .map(([key, labels]) => [key, labels.map(label => text(row[headings.get(label)])).find(Boolean) || ''])))
       .filter(row => numberKey(row.number) && row.state);
   }
   return [];
@@ -1484,6 +1491,15 @@ function validDisposal(row) {
     && typeof row.photo === 'string' && (!row.photo || /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(row.photo));
 }
 
+function inferredAcquisitionCost(asset) {
+  const rawAmount = String(asset?.acquisitionAmount ?? '').replace(/,/g,'');
+  const rawCount = String(asset?.acquisitionCount ?? '').replace(/,/g,'');
+  const amount = Number(rawAmount), count = Number(rawCount);
+  if (!rawAmount || !Number.isFinite(amount) || amount < 0 || !Number.isFinite(count) || count <= 0) return '';
+  const price = amount / count;
+  return Number.isFinite(price) ? price.toLocaleString('ko-KR', {maximumFractionDigits: 2}) : '';
+}
+
 function searchableDisposalItems() {
   const loaded = new Map(cards.map(card => [numberKey(card.number),card]));
   const keys = new Set([...registry.keys(),...loaded.keys(),...labels.keys()]);
@@ -1495,7 +1511,8 @@ function searchableDisposalItems() {
       place: asset?.location || label?.location || card?.location || '',
       unit: asset?.unit || card?.meta?.unit || '', spec: asset?.spec || card?.meta?.spec || '',
       count: (asset?.count || card?.meta?.count || '').replace(/,/g,''),
-      cost: asset?.cost || card?.meta?.cost || '', photo: card?.photo || ''};
+      cost: asset?.cost || card?.meta?.cost || inferredAcquisitionCost(asset),
+      expense: asset?.expense || '', photo: card?.photo || ''};
   });
 }
 
@@ -1648,7 +1665,7 @@ function fillDisposalItem(item, typedName = '') {
   const changedCode = existingCode && numberKey(existingCode) !== item.key;
   disposalField('code').value = item.number;
   if (item.name || typedName || changedCode) disposalField('name').value = item.name || typedName;
-  for (const field of ['place','unit','spec','count','cost']) {
+  for (const field of ['place','unit','spec','count','cost','expense']) {
     if (item[field] || changedCode) disposalField(field).value = item[field];
   }
   if (item.photo || changedCode) setDisposalPhoto(item.photo);
@@ -1659,11 +1676,13 @@ function fillDisposalItem(item, typedName = '') {
   disposalStatus.textContent = '선택한 비품의 등록 정보를 채웠습니다. 폐기수량과 사유를 확인해 입력하세요.';
 }
 
-document.getElementById('disposalFill').addEventListener('click', () => {
+function fillSelectedDisposalItem() {
   const item = searchableDisposalItems().find(item => item.key === disposalSource.value);
   if (item) fillDisposalItem(item);
   else disposalStatus.textContent = '가져올 비품을 선택해 주세요.';
-});
+}
+disposalSource.addEventListener('change', fillSelectedDisposalItem);
+document.getElementById('disposalFill').addEventListener('click', fillSelectedDisposalItem);
 
 function onDisposalNameChanged() {
   if (disposalBusy) return;
