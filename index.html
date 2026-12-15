@@ -22,12 +22,12 @@ button{cursor:pointer}
 .tools{min-height:64px;border-block:1px solid var(--line);display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center;justify-content:space-between;padding:10px 0;margin-bottom:20px}
 .search{max-width:100%;width:260px;height:39px;border-radius:8px;border:1px solid var(--line);padding:0 12px;color:var(--ink);background:white}
 #count{color:var(--muted);font-size:.88rem}
-#status,#storageStatus,.empty{padding:14px 16px;background:#eef3ed;border:1px solid var(--line);border-radius:8px;margin:0 0 17px;color:var(--ink);font-size:.92rem}
+#status,#storageStatus,.empty{padding:14px 16px;background:#f6effd;border:1px solid var(--line);border-radius:8px;margin:0 0 17px;color:var(--ink);font-size:.92rem}
 [hidden]{display:none!important}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:14px}
 .card{display:block;width:100%;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:12px;text-align:center;background:white;color:var(--ink);break-inside:avoid}
 button.card:hover{box-shadow:0 4px 14px #193a2320;border-color:#97aa9c}
-.photo{display:flex;align-items:center;justify-content:center;aspect-ratio:1.18;background:#ebefea;color:var(--muted);font-size:.85rem;overflow:hidden}
+.photo{display:flex;align-items:center;justify-content:center;aspect-ratio:1.18;background:#f3ecfb;color:var(--muted);font-size:.85rem;overflow:hidden}
 .photo img{display:block;width:100%;height:100%;object-fit:contain}
 .number{display:block;padding:13px 9px;font-weight:800;font-size:1rem;overflow-wrap:anywhere}
 .location{display:block;margin-top:4px;color:var(--muted);font-size:.82em;font-weight:500;line-height:1.35}
@@ -57,7 +57,7 @@ dialog img{display:block;max-width:100%;max-height:70vh;margin:auto}
 .disposal-wrap{overflow:auto}
 .disposal-table{table-layout:fixed}
 .disposal-table th,.disposal-table td{border:1px solid #aeb5af;text-align:center;vertical-align:middle}
-.disposal-table th{background:#e1e4e0;position:static}
+.disposal-table th{background:#e7dcf3;position:static}
 .disposal-table th[scope=rowgroup],.disposal-table th[scope=row]{background:#fff}
 .disposal-table input:not([type=file]),.disposal-table textarea{width:100%;min-width:0}
 .disposal-photo img{display:block;margin:8px auto;max-width:100%;max-height:300px;object-fit:contain}
@@ -77,6 +77,9 @@ details.survey>summary{scroll-margin-top:12px}
 .name-results button:hover,.name-results button:focus-visible{background:var(--paper)}
 .name-results small{display:block;color:var(--muted);margin-top:2px}
 .name-results p{margin:6px 8px;font-size:.85rem;color:var(--muted)}
+</style>
+<style id="pastel-theme">/* seok'office 파스텔톤 (화면 색만, 2026-12-15) */
+:root{--ink:#3b3355;--muted:#7a7096;--paper:#fdf3f8;--line:#eadff3;--green:#7d63c9;--white:#fff}
 </style>
 </head>
 <body>
@@ -887,7 +890,7 @@ async function drawPdfPage(batch, canvas) {
     ctx.strokeStyle = '#cdd7d0';
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, width, rowHeight);
-    ctx.fillStyle = '#eef2ee';
+    ctx.fillStyle = '#f6effd';
     ctx.fillRect(x + 1, y + 1, width - 2, photoHeight - 2);
     if (image) {
       const scale = Math.min((width - 24) / image.naturalWidth, (photoHeight - 24) / image.naturalHeight);
